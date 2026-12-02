@@ -40,6 +40,12 @@ namespace ImageCompressor.EntityFramework.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("ErrorMessage")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OriginalContentType")
+                        .HasColumnType("text");
+
                     b.Property<string>("OriginalFileName")
                         .IsRequired()
                         .HasColumnType("text");
@@ -47,11 +53,24 @@ namespace ImageCompressor.EntityFramework.Migrations
                     b.Property<long>("OriginalSize")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("OriginalStorageKey")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("Quality")
                         .HasColumnType("integer");
 
-                    b.Property<string>("StorageKey")
+                    b.Property<string>("Status")
                         .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("StorageKey")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TargetFormat")
                         .HasColumnType("text");
 
                     b.Property<long>("UserId")

@@ -2,9 +2,9 @@
 
 # ◧ ImageCompressor
 
-**Make images lighter without changing their format.**
+**Make images lighter and convert them between formats.**
 
-A full-stack web app for compressing JPEG, PNG, WebP and GIF images. You pick the quality and compare the original with the result using a before/after slider. Your compression history is saved to your account.
+A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC, GIF, BMP and TIFF images. Uploads are processed in the background by a RabbitMQ-driven worker, and the page updates live over SignalR. You pick the quality and output format and compare the original with the result using a before/after slider. Your history, including the originals, is saved to your account.
 
 ![.NET 9](https://img.shields.io/badge/.NET-9-512BD4?logo=dotnet&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
@@ -12,6 +12,7 @@ A full-stack web app for compressing JPEG, PNG, WebP and GIF images. You pick th
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-sessions-DC382D?logo=redis&logoColor=white)
 ![MinIO](https://img.shields.io/badge/MinIO-S3_storage-C72E49?logo=minio&logoColor=white)
+![RabbitMQ](https://img.shields.io/badge/RabbitMQ-MassTransit-FF6600?logo=rabbitmq&logoColor=white)
 
 <img src="docs/screenshots/compare.png" alt="Before/after comparison slider showing the original image on the left and the compressed one on the right" width="820">
 
@@ -36,16 +37,19 @@ A full-stack web app for compressing JPEG, PNG, WebP and GIF images. You pick th
 
 ## Features
 
-- 🗜️ **Format-preserving compression**: a JPEG stays a JPEG and a PNG stays a PNG. The result is never larger than the original.
+- 🗜️ **Compression**: by default a JPEG stays a JPEG and a PNG stays a PNG, and the result is never larger than the original.
+- 🔄 **Format conversion** to JPEG, PNG, WebP, AVIF, GIF, BMP or TIFF. HEIC/HEIF photos (e.g. from iPhone) are accepted and become JPEG unless another format is chosen.
+- ⚙️ **Background processing**: the API stores the original and queues a job in RabbitMQ; a MassTransit consumer compresses it. It runs inside the API or as a separate worker process.
+- ⚡ **Live status** over SignalR: queued → processing → done/failed, with polling as a fallback.
 - 🎚️ **Adjustable quality** from 1 to 100 (default 75) using a slider.
 - ↔️ **Before/after slider**: drag the divider with a mouse, a finger or the keyboard to compare the original with the result.
-- 🖼️ **Upload history** with thumbnails, sizes, savings and quality. A full-screen viewer supports arrow-key navigation.
+- 🖼️ **Upload history** with thumbnails, status, sizes, savings and quality. Originals are kept and can be downloaded. Entries can be deleted together with their files. A full-screen viewer supports arrow-key navigation.
 - 📥 **Downloads** use the original file name with a `-compressed` suffix.
 - 🔐 **Accounts**: sign-up and login with an HttpOnly JWT cookie and server-side sessions in Redis.
 - 🔒 **Private storage**: images are streamed through the API with per-user access checks, so the bucket is never public.
 - 🌍 **English and Russian UI**, switchable at runtime. The choice is remembered.
 - 🌗 **Light and dark themes** follow the system setting. The layout is responsive down to phone screens.
-- 📦 **No upload size limit**: large files are accepted.
+- 📦 **Large files**: uploads up to **4 GB** are streamed to disk and S3, never held in memory. Images are limited to 100 megapixels.
 
 ## Screenshots
 
@@ -61,7 +65,8 @@ A full-stack web app for compressing JPEG, PNG, WebP and GIF images. You pick th
 | --- | --- |
 | **Frontend** | React 19, TypeScript, React Router 7, Vite 8, Vitest + Testing Library, oxlint |
 | **Backend** | ASP.NET Core (.NET 9), JWT bearer auth (read from a cookie), Swagger |
-| **Image processing** | [SixLabors.ImageSharp](https://github.com/SixLabors/ImageSharp) 4 |
+| **Image processing** | [SixLabors.ImageSharp](https://github.com/SixLabors/ImageSharp) 4, [Magick.NET](https://github.com/dlemstra/Magick.NET) for HEIC/AVIF |
+| **Messaging** | RabbitMQ 4 + [MassTransit](https://masstransit.io/) 8 (Apache-2.0), SignalR for browser notifications |
 | **Data** | PostgreSQL 17 + EF Core 8 (Npgsql) |
 | **Sessions** | Redis (`IDistributedCache`) |
 | **Storage** | MinIO / any S3-compatible storage (AWS SDK for .NET) |
@@ -78,29 +83,44 @@ flowchart LR
     subgraph API["ASP.NET Core API"]
         Auth["AuthController<br/>/api/auth/*"]
         Img["ImageController<br/>/api/image/*"]
-        Comp["ImageCompressionService<br/>(ImageSharp)"]
+        Hub["ImageHub<br/>/hubs/images"]
+        StatusC["ImageStatusChangedConsumer"]
+    end
+
+    subgraph Worker["Compression consumer<br/>(in the API or ImageCompressor.Worker)"]
+        CompC["CompressImageConsumer"]
+        Comp["ImageCompressionService<br/>(ImageSharp + Magick.NET)"]
     end
 
     PG[("PostgreSQL<br/>users, image records")]
     RD[("Redis<br/>sessions")]
-    S3[("MinIO / S3<br/>compressed files")]
+    S3[("MinIO / S3<br/>originals + compressed")]
+    MQ[["RabbitMQ"]]
 
     SPA -- "same-origin /api<br/>HttpOnly cookie" --> Auth
     SPA --> Img
+    SPA <-. "WebSocket" .-> Hub
     Auth --> PG
     Auth --> RD
-    Img --> Comp
     Img --> PG
     Img --> S3
+    Img -- "CompressImage" --> MQ
+    MQ --> CompC
+    CompC --> Comp
+    CompC --> S3
+    CompC --> PG
+    CompC -- "ImageStatusChanged" --> MQ
+    MQ --> StatusC
+    StatusC --> Hub
 ```
 
 **An upload, step by step:**
 
-1. The SPA sends the file and the chosen quality to `POST /api/image/upload`.
-2. The API checks the session cookie: the JWT carries a session id, and the session itself lives in Redis.
-3. ImageSharp decodes the image, applies EXIF orientation, strips metadata and re-encodes it in the same format.
-4. The result is stored in S3 under a server-generated key, `compressed/{userId}/{guid}.{ext}`, and the metadata goes to PostgreSQL.
-5. The SPA shows the before/after slider and adds the image to the history. The image itself is served through `GET /api/image/{id}/content`.
+1. The SPA sends the file, the quality and an optional output format to `POST /api/image/upload`.
+2. The API checks the session cookie (the JWT carries a session id, the session lives in Redis) and reads only the image header to reject non-images and images over 100 MP right away.
+3. The original is streamed to S3 under `originals/{userId}/{guid}.{ext}`, a `Pending` record is saved, and a `CompressImage` command is sent to the `compress-image` queue. The API answers **202 Accepted**.
+4. The consumer downloads the original to a temp file, applies EXIF orientation, strips metadata, compresses/converts it and uploads the result to `compressed/{userId}/{guid}.{ext}`. The record becomes `Completed` (or `Failed` with a reason).
+5. The consumer publishes `ImageStatusChanged`; every API instance receives it and pushes the updated image to the owner's browser through SignalR.
 
 The SPA always calls the API with **relative** `/api/...` URLs. In development Vite proxies them to the API. In production the API serves the built SPA from `wwwroot`. Because the SPA and the API share one origin, the `SameSite=Strict` auth cookie works without any CORS setup.
 
@@ -117,9 +137,23 @@ The SPA always calls the API with **relative** `/api/...` URLs. In development V
 dotnet tool install --global dotnet-ef
 ```
 
+### Quick start (one command)
+
+[`ImageCompressor/scripts/dev.sh`](ImageCompressor/scripts/dev.sh) does all the steps below. It starts the containers, initializes MinIO, applies migrations, builds the solution and runs the API and the Vite dev server:
+
+```bash
+ImageCompressor/scripts/dev.sh            # API (with the compression consumer) + UI
+ImageCompressor/scripts/dev.sh --worker   # compression in a separate Worker process
+ImageCompressor/scripts/dev.sh stop       # stop the Docker containers (data is kept)
+```
+
+Other options: `--skip-migrations`, `--no-client`, `--help`. Output of each app is prefixed (`[api]`, `[worker]`, `[client]`) and also written to `.dev-logs/`. Press Ctrl+C to stop the apps; the containers keep running.
+
+The manual steps follow.
+
 ### 1. Start the infrastructure
 
-PostgreSQL, Redis and MinIO are defined in [`ImageCompressor/docker-compose.yml`](ImageCompressor/docker-compose.yml):
+PostgreSQL, Redis, MinIO and RabbitMQ are defined in [`ImageCompressor/docker-compose.yml`](ImageCompressor/docker-compose.yml):
 
 ```bash
 docker compose -f ImageCompressor/docker-compose.yml up -d
@@ -146,6 +180,14 @@ dotnet run --project ImageCompressor/ImageCompressor.csproj
 ```
 
 The API listens on `http://localhost:5114`. Swagger UI is available at `http://localhost:5114/swagger` in Development.
+
+By default the API also runs the compression consumer (`Worker:Enabled = true`), so nothing else is needed locally. To process images in a separate process instead, set `Worker__Enabled=false` for the API and start the worker:
+
+```bash
+dotnet run --project ImageCompressor.Worker/ImageCompressor.Worker.csproj
+```
+
+Several API instances and workers can run at once: workers compete for jobs in the queue, and every API instance receives status events for its own SignalR connections.
 
 ### 5. Run the frontend
 
@@ -178,6 +220,12 @@ Development settings live in [`ImageCompressor/appsettings.Development.json`](Im
 | `AwsOptions` | `AccessKey`, `SecretKey` | S3 / MinIO credentials |
 | | `BucketName` | Bucket name; must match `MINIO_BUCKET` used by the init script |
 | | `Region`, `ServiceURL` | S3 region and endpoint (e.g. `http://localhost:9000` for MinIO) |
+| `RabbitMq` | `Host`, `Port`, `VirtualHost`, `Username`, `Password` | RabbitMQ connection (API and worker) |
+| `Worker` | `Enabled` | Run the compression consumer inside the API (default `true`) |
+| | `ConcurrentMessageLimit` | Images compressed in parallel per process (default `2`; each 100 MP image needs ~400 MB RAM) |
+| | `TempDirectory` | Where originals/results are buffered during processing (system temp by default) |
+
+The worker (`ImageCompressor.Worker/appsettings*.json`) uses the same `ConnectionStrings`, `AwsOptions`, `RabbitMq` and `Worker` sections.
 
 Environment variables used by Docker Compose and the init script:
 
@@ -186,6 +234,7 @@ Environment variables used by Docker Compose and the init script:
 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | `minioadmin` | MinIO container |
 | `MINIO_BUCKET` | `mybucket` | `minio-init.sh` |
 | `MINIO_WAIT_TIMEOUT` | `60` | `minio-init.sh` (seconds) |
+| `RABBITMQ_USER` / `RABBITMQ_PASSWORD` | `image_compressor` / `image_compressor_password` | RabbitMQ container |
 
 > [!WARNING]
 > The values committed in `appsettings.Development.json` and `docker-compose.yml` are for local development only. Never use them in production.
@@ -207,9 +256,16 @@ All errors share one shape: `{ "message": "..." }`. Endpoints marked 🔒 requir
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `POST` | `/api/image/upload` 🔒 | `multipart/form-data` with a `file` and an optional `quality` (1–100, default `75`). Returns the image record. |
-| `GET` | `/api/image` 🔒 | Lists the current user's compressed images, newest first. |
-| `GET` | `/api/image/{id}/content` 🔒 | Streams the compressed image. Add `?download=true` to download it as an attachment. |
+| `POST` | `/api/image/upload` 🔒 | `multipart/form-data` with a `file` (up to 4 GB), an optional `quality` (1–100, default `75`) and an optional `format` (`jpeg`, `png`, `webp`, `avif`, `gif`, `bmp`, `tiff`). Returns `202` with the record in `Pending` state · `400` not an image / too many pixels / bad format · `413` too large · `503` queue unavailable. |
+| `GET` | `/api/image` 🔒 | Lists the current user's images, newest first. |
+| `GET` | `/api/image/{id}` 🔒 | One image record (status, sizes, URLs). |
+| `GET` | `/api/image/{id}/content` 🔒 | Streams the compressed image (`409` until it is ready). Add `?download=true` to download it. |
+| `GET` | `/api/image/{id}/original` 🔒 | Streams the original upload (`404` for images uploaded before originals were kept). Supports `?download=true`. |
+| `DELETE` | `/api/image/{id}` 🔒 | Deletes the record and both files. `204`. |
+
+### Real-time updates
+
+`/hubs/images` (SignalR, 🔒 cookie) sends `imageUpdated` with the full image record whenever its status changes to `Processing`, `Completed` or `Failed`.
 
 <details>
 <summary>Example: upload with curl</summary>
@@ -220,22 +276,32 @@ curl -c cookies.txt -H 'Content-Type: application/json' \
   -d '{"username":"alice","password":"secret"}' \
   http://localhost:5114/api/auth/login
 
-# Compress an image with quality 60
-curl -b cookies.txt -F file=@photo.jpg -F quality=60 \
+# Queue an image for compression with quality 60, converted to WebP
+curl -b cookies.txt -F file=@photo.jpg -F quality=60 -F format=webp \
   http://localhost:5114/api/image/upload
+
+# Check its status
+curl -b cookies.txt http://localhost:5114/api/image/42
 ```
 
 ```json
 {
   "id": 42,
   "originalFileName": "photo.jpg",
-  "contentType": "image/jpeg",
+  "status": "Completed",
+  "errorMessage": null,
+  "contentType": "image/webp",
+  "originalContentType": "image/jpeg",
   "originalSize": 1786144,
   "compressedSize": 101234,
   "quality": 60,
+  "targetFormat": "webp",
   "createdAt": "2026-11-30T14:06:00Z",
+  "processedAt": "2026-11-30T14:06:02Z",
   "url": "/api/image/42/content",
-  "downloadUrl": "/api/image/42/content?download=true"
+  "downloadUrl": "/api/image/42/content?download=true",
+  "originalUrl": "/api/image/42/original",
+  "originalDownloadUrl": "/api/image/42/original?download=true"
 }
 ```
 
@@ -249,14 +315,21 @@ curl -b cookies.txt -F file=@photo.jpg -F quality=60 \
 | **WebP** | Lossy with the chosen quality; quality `100` switches to lossless |
 | **PNG** | Below `100`, quantized to an optimized palette of 16–256 colors (similar to pngquant). At `100`, lossless with maximum compression. |
 | **GIF** | Palette reduced to 16–256 colors depending on quality |
-| **BMP, TIFF, others** | Re-encoded with the default encoder of the same format |
+| **TIFF** | Re-encoded with Deflate compression |
+| **AVIF** | Encoded by ImageMagick with the chosen quality |
+| **HEIC/HEIF** (input only) | Decoded by ImageMagick; converted to JPEG unless another format is chosen |
+| **BMP, others** | Re-encoded with the default encoder of the same format |
+
+When **converting**, transparent areas are flattened onto white for JPEG and BMP, and animations keep only the first frame unless the target is GIF or WebP.
+
+ImageMagick only ever receives files whose `ftyp` signature identifies them as HEIC/HEIF/AVIF, with the format set explicitly, so it never auto-detects (and parses) arbitrary formats such as SVG or PostScript.
 
 For every format:
 
 - **EXIF orientation is applied** to the pixels before metadata is removed, so photos never end up rotated.
 - **EXIF, IPTC and XMP metadata is stripped**, including camera data and GPS. The ICC color profile is kept so colors stay correct.
-- **The result is never worse than the input.** If re-encoding does not make the file smaller, the original bytes are kept.
-- **Unsupported or corrupted files**, including HEIC, get a clear `400` error.
+- **The result is never worse than the input** when the format is kept: if re-encoding does not make the file smaller, the original bytes are kept. A conversion always produces the requested format, even if it is larger.
+- **Unsupported, corrupted or oversized (> 100 MP) files** get a clear `400` error at upload time.
 
 Here is what that looks like on real images:
 
@@ -276,8 +349,8 @@ dotnet test ImageCompressor.sln
 cd ClientApp && npm test && npm run lint
 ```
 
-- **Backend:** compression for each format, metadata stripping, quality validation, broken and empty files, and the auth service.
-- **Frontend:** the API client, login and registration forms, route guards, the upload flow, the before/after slider (mouse and keyboard), the image viewer and language switching.
+- **Backend:** compression and conversion for each format (including HEIC and AVIF), metadata stripping, pixel limit, quality validation, broken and empty files, the compression consumer (success, conversion, bad input, deleted images, redelivery, retries), fault handling, response mapping, the upload size filter, password hashing and the auth service.
+- **Frontend:** the API client, login and registration forms, route guards, the upload flow with live status updates and polling, format selection, the 4 GB check, deletion, the before/after slider (mouse and keyboard), the image viewer and language switching.
 
 ## Project structure
 
@@ -289,12 +362,16 @@ ImageCompressor/
 │       ├── components/                # UploadForm, ImageCompare, ImageViewer, ImageHistory, …
 │       ├── i18n/                      # EN / RU translations
 │       ├── pages/                     # Login, Register, Upload
+│       ├── realtime/                  # SignalR subscription hook
 │       └── services/api.ts            # Typed API client
-├── ImageCompressor/                   # ASP.NET Core host: controllers, config, Docker
-│   ├── docker-compose.yml             # PostgreSQL, Redis, MinIO
-│   └── scripts/minio-init.sh          # Bucket initialization
-├── ImageCompressor.Authorization/     # JWT cookie auth, Redis sessions
-├── ImageCompressor.Core/              # Image compression (ImageSharp)
+├── ImageCompressor/                   # ASP.NET Core host: controllers, SignalR hub, config, Docker
+│   ├── docker-compose.yml             # PostgreSQL, Redis, MinIO, RabbitMQ
+│   └── scripts/                       # dev.sh (one-command local run), minio-init.sh
+├── ImageCompressor.Authorization/     # JWT cookie auth, Redis sessions, password hashing
+├── ImageCompressor.Core/              # Compression and conversion (ImageSharp + Magick.NET)
+├── ImageCompressor.Messaging/         # MassTransit/RabbitMQ setup and message contracts
+├── ImageCompressor.Processing/        # Compression consumers (hosted by the API or the worker)
+├── ImageCompressor.Worker/            # Standalone host for the compression consumers
 ├── ImageCompressor.EntityFramework/   # DbContext, entities, repositories, migrations
 ├── ImageCompressor.Storage/           # S3 / MinIO storage
 ├── ImageCompressor.Models/            # Request / response DTOs
@@ -307,18 +384,20 @@ ImageCompressor/
 
 - The JWT is stored **only** in an `HttpOnly`, `SameSite=Strict` cookie and is never returned in a response body.
 - Sessions live in Redis, so logging out revokes a session immediately.
-- Login returns the same error for an unknown user and a wrong password, so usernames cannot be enumerated.
+- Passwords are hashed with salted PBKDF2-HMAC-SHA512 (ASP.NET Core Identity `PasswordHasher`, 210 000 iterations). Old unsalted SHA-256 hashes are upgraded automatically on the next login.
+- Login returns the same error, in about the same time, for an unknown user and a wrong password, so usernames cannot be enumerated.
 - S3 object keys are generated on the server. Client file names are never used as storage paths.
 - Each user can access only their own images. Other users' images return `404`.
 
-> [!IMPORTANT]
-> Passwords are currently hashed with unsalted SHA-256. Replace this with a proper password hasher (e.g. ASP.NET Core Identity `PasswordHasher`, bcrypt or Argon2) before any production use.
-
 ## Roadmap
 
-- [ ] Proper password hashing (see above)
-- [ ] Deleting images from history
-- [ ] A pixel-dimension limit for uploads (there is no byte-size limit by design)
-- [ ] Align the API Dockerfile with .NET 9 and containerize the whole app
+- [x] Salted password hashing
+- [x] Deleting images from history
+- [x] Upload limits (4 GB, 100 megapixels)
+- [x] Background processing with RabbitMQ and live updates with SignalR
+- [x] Format conversion, HEIC/AVIF support, keeping originals
+- [ ] Transactional outbox for queuing (needs EF Core 9; today a failed send marks the image as failed)
+- [ ] Upload progress bar for large files
+- [ ] Align the API Dockerfile with .NET 9, add a worker image and containerize the whole app
 - [ ] Controller and integration tests
 - [ ] Zoom in the before/after slider for close inspection

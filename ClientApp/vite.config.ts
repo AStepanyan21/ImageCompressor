@@ -17,6 +17,12 @@ export default defineConfig({
         target: 'http://localhost:5114',
         changeOrigin: true,
       },
+      // SignalR hub: WebSocket upgrade must be proxied too.
+      '/hubs': {
+        target: 'http://localhost:5114',
+        changeOrigin: true,
+        ws: true,
+      },
     },
   },
   test: {

@@ -73,6 +73,28 @@ describe('ImageService', () => {
     expect(body.get('file')).toBeInstanceOf(File)
     expect((body.get('file') as File).name).toBe('photo.jpg')
     expect(body.get('quality')).toBe('40')
+    expect(body.has('format')).toBe(false)
+  })
+
+  it('upload sends the target format when one is chosen', async () => {
+    const fetchMock = mockFetch(jsonResponse(makeImage({ status: 'Pending' })))
+
+    await ImageService.upload(new File(['x'], 'photo.heic'), 75, 'webp')
+
+    const body = fetchMock.mock.calls[0][1]?.body as FormData
+    expect(body.get('format')).toBe('webp')
+  })
+
+  it('get loads a single image', async () => {
+    const fetchMock = mockFetch(jsonResponse(makeImage({ id: 5 })))
+    await expect(ImageService.get(5)).resolves.toMatchObject({ id: 5 })
+    expect(fetchMock).toHaveBeenCalledWith('/api/image/5', { credentials: 'same-origin' })
+  })
+
+  it('remove sends DELETE and accepts 204', async () => {
+    const fetchMock = mockFetch(new Response(null, { status: 204 }))
+    await expect(ImageService.remove(5)).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledWith('/api/image/5', { credentials: 'same-origin', method: 'DELETE' })
   })
 
   it('list returns compressed images', async () => {

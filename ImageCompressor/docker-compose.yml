@@ -40,7 +40,26 @@ services:
 
   # Bucket setup is done by scripts/minio-init.sh (see AGENTS.md).
 
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    container_name: image_compressor_rabbitmq
+    # The default "guest" user may only connect from localhost inside the container, so use a dedicated one.
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-image_compressor}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-image_compressor_password}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
 volumes:
   image_compressor_data:
   redis_data:
   minio_data:
+  rabbitmq_data:

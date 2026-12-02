@@ -2,10 +2,17 @@
 
 public interface IStorageService
 {
-    Task UploadAsync(string key, byte[] data, string contentType, CancellationToken ct = default);
+    /// <summary>
+    /// Streams <paramref name="content"/> to storage (multipart for large objects), so files of several GB
+    /// never have to fit in memory. The stream is read from its current position and is not disposed.
+    /// </summary>
+    Task UploadAsync(string key, Stream content, string contentType, CancellationToken ct = default);
 
     /// <summary>Returns the stored object or <c>null</c> when it does not exist.</summary>
     Task<StoredObject?> DownloadAsync(string key, CancellationToken ct = default);
+
+    /// <summary>Deletes the object. Deleting a missing object is not an error.</summary>
+    Task DeleteAsync(string key, CancellationToken ct = default);
 }
 
 /// <param name="Content">Object content. The caller owns and must dispose the stream.</param>

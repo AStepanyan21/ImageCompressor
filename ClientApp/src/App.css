@@ -895,3 +895,113 @@
     animation: none;
   }
 }
+
+/* ---------- Output format ---------- */
+
+.format-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.format-control label {
+  font-weight: 500;
+  color: var(--text-h);
+}
+
+.format-control select {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--text-h);
+  font: inherit;
+}
+
+.format-control select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Processing state ---------- */
+
+.badge-accent {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.result-badges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.result-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.result-error-detail {
+  margin-top: 4px;
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.result-actions,
+.viewer-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.result-actions > * {
+  flex: 1;
+}
+
+.history-thumb-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.history-name-static {
+  cursor: default;
+}
+
+.history-name-static:hover {
+  color: var(--text-h);
+}
+
+.history-status-pending,
+.history-status-processing {
+  color: var(--accent);
+}
+
+.history-status-failed {
+  color: var(--danger);
+}
+
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.btn-danger {
+  color: var(--danger);
+}
+
+@media (max-width: 640px) {
+  .history-item {
+    flex-wrap: wrap;
+  }
+
+  .history-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
