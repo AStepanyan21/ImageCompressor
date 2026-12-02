@@ -1,11 +1,16 @@
 using ImageCompressor.Authorization.Options;
 using ImageCompressor.Authorization;
+using ImageCompressor.Consumers;
 using ImageCompressor.Core;
 using ImageCompressor.EntityFramework;
 using ImageCompressor.Exceptions;
+using ImageCompressor.Hubs;
+using ImageCompressor.Messaging;
 using ImageCompressor.Options;
+using ImageCompressor.Processing;
 using ImageCompressor.Storage;
 using ImageCompressor.Storage.Options;
+using MassTransit;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.OpenApi.Models;
 
@@ -72,6 +77,35 @@ builder.Services.AddCompressionService();
 builder.Services.AddDatabase(connection!);
 builder.Services.AddAuthentication(builder.Configuration);
 builder.Services.AddAwsStorage();
+builder.Services.AddSignalR();
+
+// Compression runs in a background consumer. With Worker:Enabled=true (default) this API hosts it;
+// set it to false when ImageCompressor.Worker runs as a separate process.
+var processingEnabled = builder.Configuration.IsImageProcessingEnabled();
+if (processingEnabled)
+{
+    builder.Services.AddImageProcessing(builder.Configuration);
+}
+
+builder.Services.AddMessaging(
+    builder.Configuration,
+    x =>
+    {
+        x.AddConsumer<ImageStatusChangedConsumer>().ExcludeFromConfigureEndpoints();
+        if (processingEnabled)
+        {
+            x.AddImageProcessingConsumers();
+        }
+    },
+    (context, cfg) =>
+    {
+        // Auto-deleted queue per API instance: every instance receives every status event and notifies
+        // the SignalR connections it holds.
+        cfg.ReceiveEndpoint(new TemporaryEndpointDefinition("image-status"), endpoint =>
+        {
+            endpoint.ConfigureConsumer<ImageStatusChangedConsumer>(context);
+        });
+    });
 builder.Services.AddStackExchangeRedisCache(options =>
 {
     var redisSettings = builder.Configuration.GetSection("Redis").Get<RedisSettings>();
@@ -99,7 +133,9 @@ app.UseAuthorization();
 app.UseStaticFiles();
 
 // SPA routing: for any request that doesn't match a file or API endpoint, return index.html
-app.MapWhen(context => !context.Request.Path.StartsWithSegments("/api") && !context.Request.Path.StartsWithSegments("/swagger"), appBuilder =>
+app.MapWhen(context => !context.Request.Path.StartsWithSegments("/api")
+                       && !context.Request.Path.StartsWithSegments("/swagger")
+                       && !context.Request.Path.StartsWithSegments("/hubs"), appBuilder =>
 {
     appBuilder.Run(async context =>
     {
@@ -109,4 +145,5 @@ app.MapWhen(context => !context.Request.Path.StartsWithSegments("/api") && !cont
 });
 
 app.MapControllers();
+app.MapHub<ImageHub>(ImageHub.Path);
 app.Run();

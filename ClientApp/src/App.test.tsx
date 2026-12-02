@@ -13,6 +13,9 @@ vi.mock('./services/api', async (importOriginal) => {
   }
 })
 
+// No SignalR connection in tests.
+vi.mock('./realtime/useImageUpdates', () => ({ useImageUpdates: () => {} }))
+
 describe('routing', () => {
   it('redirects anonymous users from /upload to the login page', async () => {
     vi.mocked(AuthService.me).mockResolvedValue(null)

@@ -4,13 +4,16 @@ Guidance for coding agents working in this repository.
 
 ## Project Overview
 
-ImageCompressor is an ASP.NET Core Web API solution for user authentication and image compression.
+ImageCompressor is an ASP.NET Core Web API solution for user authentication and image compression/conversion. Compression runs in the background (RabbitMQ + MassTransit) and the browser is notified via SignalR.
 
 The solution is split into several projects:
 
-- `ImageCompressor/` - main ASP.NET Core API host, controllers, configuration, Docker files.
+- `ImageCompressor/` - main ASP.NET Core API host, controllers, SignalR hub (`Hubs/`), status-event consumer (`Consumers/`), configuration, Docker files.
 - `ImageCompressor.Authorization/` - JWT cookie authentication, Redis-backed user sessions, auth services.
-- `ImageCompressor.Core/` - image compression service based on SixLabors ImageSharp.
+- `ImageCompressor.Core/` - image compression/conversion service: SixLabors ImageSharp, plus Magick.NET for HEIC/HEIF/AVIF.
+- `ImageCompressor.Messaging/` - MassTransit over RabbitMQ (`AddMessaging`), message contracts (`CompressImage`, `ImageStatusChanged`), queue names.
+- `ImageCompressor.Processing/` - compression consumers (`CompressImageConsumer`, `CompressImageFaultConsumer`), hosted by the API or the worker.
+- `ImageCompressor.Worker/` - thin standalone host for the compression consumers.
 - `ImageCompressor.Storage/` - S3-compatible storage integration, intended for MinIO/AWS S3.
 - `ImageCompressor.EntityFramework/` - EF Core PostgreSQL context, entities, repositories, migrations.
 - `ImageCompressor.Models/` - request/response DTOs.
@@ -24,9 +27,13 @@ The public API surface is currently small:
 - `POST /api/auth/login` - `{ username, password }`.
 - `POST /api/auth/logout` - clears the session and cookie (works without a valid session).
 - `GET /api/auth/me` - current user `{ username }` or 401.
-- `POST /api/image/upload` - multipart `file` + optional `quality` (1-100, default 75). Authenticated.
-- `GET /api/image` - current user's compressed images (history). Authenticated.
-- `GET /api/image/{id}/content[?download=true]` - streams the compressed image from S3. Authenticated, owner only.
+- `POST /api/image/upload` - multipart `file` (up to 4 GB) + optional `quality` (1-100, default 75) + optional `format` (`jpeg|png|webp|avif|gif|bmp|tiff`). Stores the original, queues compression, returns **202** with the record in `Pending` state. 400 bad image/format/>100 MP, 413 too large, 503 queue unavailable. Authenticated.
+- `GET /api/image` - current user's images (history, any status). Authenticated.
+- `GET /api/image/{id}` - one image record. Authenticated, owner only.
+- `GET /api/image/{id}/content[?download=true]` - streams the compressed image from S3 (409 until completed). Authenticated, owner only.
+- `GET /api/image/{id}/original[?download=true]` - streams the original (404 for old records without one). Authenticated, owner only.
+- `DELETE /api/image/{id}` - deletes the record and both S3 objects, 204. Authenticated, owner only.
+- SignalR hub `/hubs/images` (authenticated by the same cookie) - server sends `imageUpdated` with the full image record on every status change.
 
 All error responses use the `{ "message": "..." }` shape (including model validation errors).
 Auth endpoints never return the JWT in the body; it is only set as an HttpOnly cookie.
@@ -53,7 +60,7 @@ Infrastructure services are defined in `ImageCompressor/docker-compose.yml`:
 docker compose -f ImageCompressor/docker-compose.yml up -d
 ```
 
-The compose file defines PostgreSQL, Redis, and MinIO. MinIO root credentials come from `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` (default `minioadmin`), matching development app settings.
+The compose file defines PostgreSQL, Redis, MinIO and RabbitMQ (user `RABBITMQ_USER` / `RABBITMQ_PASSWORD`, default `image_compressor` / `image_compressor_password`, management UI on `http://localhost:15672`). MinIO root credentials come from `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` (default `minioadmin`), matching development app settings.
 
 After the containers are up, initialize MinIO (idempotent, safe to re-run; starts MinIO if it is not running):
 
@@ -73,7 +80,7 @@ Frontend (from `ClientApp/`):
 
 ```sh
 npm install
-npm run dev     # http://localhost:5173, proxies /api to http://localhost:5114
+npm run dev     # http://localhost:5173, proxies /api and /hubs (WebSocket) to http://localhost:5114
 npm test        # vitest
 npm run lint    # oxlint
 npm run build   # outputs to ImageCompressor/wwwroot
@@ -91,6 +98,10 @@ Important sections:
 - `Redis` - Redis endpoint and password.
 - `AuthOptions` - JWT lifetime, signing key, cookie behavior.
 - `AwsOptions` - S3/MinIO credentials, bucket, region, and service URL.
+- `RabbitMq` - RabbitMQ host, port, vhost, credentials.
+- `Worker` - `Enabled` (API hosts the compression consumer, default `true`), `ConcurrentMessageLimit` (default 2), `TempDirectory`.
+
+`ImageCompressor.Worker/appsettings*.json` repeats `ConnectionStrings`, `AwsOptions`, `RabbitMq` and `Worker`. When the standalone worker runs, set `Worker:Enabled=false` for the API (both may run together; they compete for jobs).
 
 Do not commit real production secrets. If adding new configuration, prefer typed options classes and bind them in `Program.cs`.
 
@@ -114,20 +125,34 @@ Notes:
 - Cookie options are built in one place in `AuthController`; `HttpOnly`/`Secure` default to `true`, development sets `Secure: false` because it runs over http.
 - Login returns the same 401 "Invalid username or password" for unknown users and wrong passwords.
 - Duplicate username returns 409.
-- Passwords are hashed with plain SHA256 and no salt. Use a password hasher before production use.
+- Passwords are hashed by `PasswordHashService` (ASP.NET Core Identity `PasswordHasher`, PBKDF2-HMAC-SHA512, 210 000 iterations, random salt stored inside the hash).
+- Legacy unsalted SHA256 hashes (base64 of a 32-byte digest) are still accepted on login and immediately replaced with a new hash (`IUserRepository.UpdatePasswordHash`); a failed upgrade does not block the login.
+- Unknown usernames still run a hash verification so login timing does not reveal whether a user exists.
 
 ### Image Compression
 
-`ImageCompressionService` loads the uploaded image with ImageSharp and re-encodes it in the same format.
+`IImageCompressionService` has `IdentifyAsync` (header only: format, dimensions, limits) and `CompressAsync(input, output, CompressionOptions)`. Both streams must be seekable; the worker uses temp files because uploads can be 4 GB.
 
 Current behavior:
 
-- Quality is `1..100`, default `75` (`CompressionQuality`).
-- JPEG/WebP use quality directly; PNG/GIF below 100 are quantized to a palette (16-256 colors); other formats use the default encoder.
+- Quality is `1..100`, default `75` (`CompressionQuality`). Optional `OutputFormat` target: Jpeg, Png, Webp, Gif, Bmp, Tiff, Avif (`OutputFormats.TryParse` accepts `jpg`/`tif` too).
+- ImageSharp handles everything it can; `MagickCodec` handles HEIC/HEIF input and AVIF input/output. Magick is only used for files whose ISO-BMFF `ftyp` brand was sniffed, with the format set explicitly (never auto-detection: avoids ImageMagick parsing SVG/MVG/PS etc.).
+- HEIC without a target becomes JPEG (HEIC cannot be written).
+- JPEG/WebP/AVIF use quality directly; PNG/GIF below 100 are quantized to a palette (16-256 colors); TIFF uses Deflate; others use the default encoder.
+- Converting to JPEG/BMP flattens transparency onto white; non-GIF/WebP targets keep only the first animation frame.
 - EXIF orientation is applied to pixels, then EXIF/IPTC/XMP are stripped (ICC profile is kept).
-- The result is never larger than the original: if re-encoding does not help, the original bytes are returned.
-- Invalid/unsupported files (including HEIC) and empty files throw `BaseExceptions` with 400.
-- There is intentionally no upload size limit (`DisableRequestSizeLimit` on the upload action).
+- When the format is kept, the result is never larger than the original (original bytes are returned). Conversions always produce the target format.
+- Limits (`ImageLimits`): 4 GiB file size, 100 megapixels. Invalid/unsupported/empty/too-large images throw `BaseExceptions` with 400.
+
+### Background Processing
+
+Flow: `ImageController.Upload` → `IdentifyAsync` → original streamed to S3 → `Pending` record → `CompressImage` **sent** to queue `compress-image` (`QueueNames`; sending, not publishing, so the queue exists even before any worker started) → 202.
+
+`CompressImageConsumer`: `TryStartProcessing` (Pending/Processing → Processing; returns false for finished/deleted, making redeliveries no-ops) → publishes `ImageStatusChanged(Processing)` → downloads original to a temp file → compresses to another temp file → uploads `compressed/{userId}/{guid}{ext}` → `MarkCompleted` → publishes `Completed`. `BaseExceptions` mean bad input: `MarkFailed` with the message, no retry. Other exceptions are retried (5 s, 30 s, 2 min); after that `CompressImageFaultConsumer` marks the image failed. If `MarkCompleted` returns false (deleted meanwhile) the uploaded result is deleted.
+
+The API consumes `ImageStatusChanged` on a temporary per-instance queue (`ImageStatusChangedConsumer`) and sends the full DTO to `Clients.User(userId)` on `ImageHub`. User id = `ClaimTypes.NameIdentifier` added by `UserSessionMiddleware`. The SPA fallback route excludes `/hubs`.
+
+There is no transactional outbox: `MassTransit.EntityFrameworkCore` 8.x on net9 requires EF Core 9 while the solution uses EF Core 8. If sending fails the record is marked `Failed` and the API returns 503.
 
 ### Storage
 
@@ -135,8 +160,9 @@ Current behavior:
 
 Current behavior:
 
-- Only the compressed image is stored; originals are not kept.
-- Object keys are generated on the server: `compressed/{userId}/{guid}{ext}`. Never use `IFormFile.FileName` as a key.
+- `UploadAsync` takes a `Stream` and uses `TransferUtility` (multipart for large files); `DeleteAsync` ignores missing objects.
+- Both the original (`originals/{userId}/{guid}{ext}`) and the compressed image (`compressed/{userId}/{guid}{ext}`) are stored. Keys are generated on the server. Never use `IFormFile.FileName` as a key.
+- Images uploaded before originals were kept have `OriginalStorageKey = null`; they stay in history without an original.
 - The original file name is stored in the database only for display and download naming.
 - Files are streamed to clients through `GET /api/image/{id}/content`, not via public S3 URLs.
 
@@ -151,14 +177,15 @@ EF Core models:
   - `CompressedImages`
 - `CompressedImage`
   - `CompressedImageId`
-  - `StorageKey`
-  - `OriginalFileName`, `ContentType`
-  - `OriginalSize`, `CompressedSize`, `Quality`
-  - `CreatedAt` (UTC)
+  - `StorageKey` (compressed, null until completed), `OriginalStorageKey` (null for old records)
+  - `OriginalFileName`, `OriginalContentType`, `ContentType` (compressed)
+  - `OriginalSize`, `CompressedSize`, `Quality`, `TargetFormat`
+  - `Status` (`Pending|Processing|Completed|Failed`, stored as string; old rows migrated as `Completed`), `ErrorMessage`
+  - `CreatedAt`, `ProcessedAt` (UTC)
   - `UserId`
   - `User`
 
-`Username` has a unique index. `CompressedImageRepository.GetCompressedImage(id, userId)` returns 404 for images of other users.
+`Username` has a unique index. `CompressedImageRepository.GetCompressedImage(id, userId)` / `DeleteCompressedImage(id, userId)` return 404 for images of other users. Status transitions use `ExecuteUpdate` with a status condition, so concurrent deletes and redeliveries are safe.
 
 ## Current Repository State To Respect
 
@@ -187,13 +214,23 @@ For frontend changes run `npm test`, `npm run lint` and `npm run build` in `Clie
 
 For endpoint-level changes, also verify manually through Swagger or HTTP requests after starting dependencies and the API.
 
-Useful local flow:
+One command for the whole local stack (containers, MinIO bucket, migrations, build, API, Vite). Ctrl+C stops the apps, and `stop` stops the containers:
+
+```sh
+ImageCompressor/scripts/dev.sh [--worker] [--skip-migrations] [--no-client]
+ImageCompressor/scripts/dev.sh stop
+```
+
+App output goes to `.dev-logs/` (gitignored). Manual equivalent:
 
 ```sh
 docker compose -f ImageCompressor/docker-compose.yml up -d
 ImageCompressor/scripts/minio-init.sh
-dotnet run --project ImageCompressor/ImageCompressor.csproj
+dotnet ef database update --project ImageCompressor.EntityFramework --startup-project ImageCompressor
+dotnet run --project ImageCompressor/ImageCompressor.csproj   # also runs the compression consumer
 (cd ClientApp && npm run dev)
+# optional separate worker (then run the API with Worker__Enabled=false):
+dotnet run --project ImageCompressor.Worker/ImageCompressor.Worker.csproj
 ```
 
 Then open `http://localhost:5173` (UI) or `http://localhost:5114/swagger` (API).
@@ -205,6 +242,6 @@ These are known issues or incomplete areas. Do not tackle them unless relevant t
 - Align Docker images with `net9.0`.
 - Align NuGet package versions with the target framework where appropriate.
 - Add controller/integration tests.
-- Replace SHA256 password hashing with a proper password hashing strategy.
-- Consider a pixel-dimension limit for uploads (there is no byte size limit by design).
-- Deleting images from history is not implemented.
+- Transactional outbox for `CompressImage` (requires upgrading EF Core/Npgsql to 9).
+- Dockerfile for the worker; Magick.NET native libraries make images larger.
+- No upload progress in the SPA (uses `fetch`).

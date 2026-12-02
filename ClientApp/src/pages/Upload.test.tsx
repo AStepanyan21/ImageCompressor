@@ -1,7 +1,7 @@
-import { screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Upload } from './Upload'
-import { ApiError, AuthService, ImageService } from '../services/api'
+import { ApiError, AuthService, ImageService, type CompressedImage } from '../services/api'
 import { makeImage, renderWithProviders } from '../test/utils'
 
 vi.mock('../services/api', async (importOriginal) => {
@@ -9,9 +9,17 @@ vi.mock('../services/api', async (importOriginal) => {
   return {
     ...actual,
     AuthService: { register: vi.fn(), login: vi.fn(), logout: vi.fn(), me: vi.fn() },
-    ImageService: { upload: vi.fn(), list: vi.fn() },
+    ImageService: { upload: vi.fn(), list: vi.fn(), get: vi.fn(), remove: vi.fn() },
   }
 })
+
+// The real hook opens a SignalR connection; tests push updates through the captured handler instead.
+let pushImageUpdate: ((image: CompressedImage) => void) | null = null
+vi.mock('../realtime/useImageUpdates', () => ({
+  useImageUpdates: ({ onImageUpdated }: { onImageUpdated: (image: CompressedImage) => void }) => {
+    pushImageUpdate = onImageUpdated
+  },
+}))
 
 const jpeg = () => new File(['x'.repeat(2048)], 'photo.jpg', { type: 'image/jpeg' })
 
@@ -47,9 +55,12 @@ describe('Upload page', () => {
     expect(screen.getByText('photo.jpg')).toBeInTheDocument()
   })
 
-  it('uploads with the selected quality and shows the result and history entry', async () => {
-    const image = makeImage({ id: 7, originalSize: 2048, compressedSize: 512, quality: 40 })
-    vi.mocked(ImageService.upload).mockResolvedValue(image)
+  it('uploads, shows the queued state and the result once the hub reports completion', async () => {
+    const pending = makeImage({
+      id: 7, status: 'Pending', originalSize: 2048, compressedSize: 0, quality: 40,
+      contentType: '', url: null, downloadUrl: null,
+    })
+    vi.mocked(ImageService.upload).mockResolvedValue(pending)
 
     renderWithProviders(<Upload />)
     await screen.findByText(/No compressed images yet/)
@@ -58,7 +69,12 @@ describe('Upload page', () => {
     fireEvent.change(screen.getByLabelText('Quality'), { target: { value: '40' } })
     fireEvent.click(screen.getByRole('button', { name: 'Compress' }))
 
-    await waitFor(() => expect(ImageService.upload).toHaveBeenCalledWith(expect.any(File), 40))
+    await waitFor(() => expect(ImageService.upload).toHaveBeenCalledWith(expect.any(File), 40, null))
+    expect(await screen.findByText('Queued for compression…')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Upload history' })).getByText('Queued')).toBeInTheDocument()
+
+    act(() => pushImageUpdate?.(makeImage({ id: 7, originalSize: 2048, compressedSize: 512, quality: 40 })))
+
     expect(await screen.findByRole('heading', { name: 'Done!' })).toBeInTheDocument()
     expect(screen.getByText('Saved 75%')).toBeInTheDocument()
     expect(await screen.findByRole('slider', { name: /Comparison divider/ })).toHaveAttribute('aria-valuenow', '50')
@@ -100,5 +116,122 @@ describe('Upload page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     expect(await screen.findByText(/No compressed images yet/)).toBeInTheDocument()
     expect(ImageService.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends the chosen output format', async () => {
+    vi.mocked(ImageService.upload).mockResolvedValue(makeImage({ id: 3, status: 'Pending', url: null, downloadUrl: null }))
+    renderWithProviders(<Upload />)
+    selectFile(jpeg())
+    fireEvent.change(screen.getByLabelText('Output format'), { target: { value: 'avif' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Compress' }))
+
+    await waitFor(() => expect(ImageService.upload).toHaveBeenCalledWith(expect.any(File), 75, 'avif'))
+  })
+
+  it('accepts HEIC files even without an image MIME type', async () => {
+    renderWithProviders(<Upload />)
+    selectFile(new File(['x'], 'IMG_0001.HEIC', { type: '' }))
+    expect(await screen.findByText('IMG_0001.HEIC')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Compress' })).toBeEnabled()
+  })
+
+  it('rejects files over 4 GB before uploading', async () => {
+    renderWithProviders(<Upload />)
+    const huge = new File(['x'], 'huge.png', { type: 'image/png' })
+    Object.defineProperty(huge, 'size', { value: 4 * 1024 ** 3 + 1 })
+    selectFile(huge)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('maximum size is 4 GB')
+    expect(ImageService.upload).not.toHaveBeenCalled()
+  })
+
+  it('shows a failed image with its reason', async () => {
+    vi.mocked(ImageService.list).mockResolvedValue([
+      makeImage({ id: 4, status: 'Failed', errorMessage: 'File is not a supported image', url: null, downloadUrl: null }),
+    ])
+    renderWithProviders(<Upload />)
+
+    expect(await screen.findByText(/Failed: File is not a supported image/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Download' })).not.toBeInTheDocument()
+  })
+
+  it('polls images that are still in progress', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.mocked(ImageService.list).mockResolvedValue([
+        makeImage({ id: 9, status: 'Processing', url: null, downloadUrl: null }),
+      ])
+      vi.mocked(ImageService.get).mockResolvedValue(makeImage({ id: 9 }))
+      renderWithProviders(<Upload />)
+      expect(await screen.findByText('Processing')).toBeInTheDocument()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+
+      expect(ImageService.get).toHaveBeenCalledWith(9)
+      expect(await screen.findByRole('link', { name: 'Download' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not move an image back to an earlier status', async () => {
+    vi.mocked(ImageService.list).mockResolvedValue([makeImage({ id: 6 })])
+    renderWithProviders(<Upload />)
+    await screen.findByRole('link', { name: 'Download' })
+
+    act(() => pushImageUpdate?.(makeImage({ id: 6, status: 'Processing', url: null, downloadUrl: null })))
+
+    expect(screen.getByRole('link', { name: 'Download' })).toBeInTheDocument()
+  })
+
+  it('deletes an image after confirmation', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(ImageService.remove).mockResolvedValue()
+    vi.mocked(ImageService.list).mockResolvedValue([makeImage({ id: 5, originalFileName: 'cat.png' })])
+    renderWithProviders(<Upload />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete cat.png' }))
+
+    await waitFor(() => expect(ImageService.remove).toHaveBeenCalledWith(5))
+    await waitFor(() => expect(screen.queryByText('cat.png')).not.toBeInTheDocument())
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('cat.png'))
+  })
+
+  it('keeps the image when deletion is not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    vi.mocked(ImageService.list).mockResolvedValue([makeImage({ id: 5, originalFileName: 'cat.png' })])
+    renderWithProviders(<Upload />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete cat.png' }))
+
+    expect(ImageService.remove).not.toHaveBeenCalled()
+    expect(screen.getByText('cat.png')).toBeInTheDocument()
+  })
+
+  it('shows an error when deletion fails', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(ImageService.remove).mockRejectedValue(new ApiError('boom', 500))
+    vi.mocked(ImageService.list).mockResolvedValue([makeImage({ id: 5, originalFileName: 'cat.png' })])
+    renderWithProviders(<Upload />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete cat.png' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to delete the image')
+    expect(screen.getByText('cat.png')).toBeInTheDocument()
+  })
+
+  it('links the original file when it was kept', async () => {
+    vi.mocked(ImageService.list).mockResolvedValue([
+      makeImage({ id: 2 }),
+      makeImage({ id: 1, originalFileName: 'old.jpg', originalUrl: null, originalDownloadUrl: null }),
+    ])
+    renderWithProviders(<Upload />)
+
+    const items = await screen.findAllByRole('listitem')
+    expect(within(items[0]).getByRole('link', { name: 'Original' })).toHaveAttribute('href', '/api/image/1/original?download=true')
+    expect(within(items[1]).queryByRole('link', { name: 'Original' })).not.toBeInTheDocument()
+    expect(items[1]).toHaveTextContent('Original not kept')
   })
 })

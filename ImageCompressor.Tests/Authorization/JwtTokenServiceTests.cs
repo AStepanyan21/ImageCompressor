@@ -15,7 +15,7 @@ public class JwtTokenServiceTests
         SigningKey = "test-secret-key-minimum-32-characters-long"
     };
 
-    private JwtTokenService CreateService() => new(Options.Create(_authOptions));
+    private JwtTokenService CreateService() => new(Microsoft.Extensions.Options.Options.Create(_authOptions));
 
     [Fact]
     public void CreateJwt_WithValidClaims_ReturnsValidToken()
@@ -66,7 +66,7 @@ public class JwtTokenServiceTests
             Lifetime = lifetime,
             SigningKey = "test-secret-key-minimum-32-characters-long"
         };
-        var serviceWithLifetime = new JwtTokenService(Options.Create(options));
+        var serviceWithLifetime = new JwtTokenService(Microsoft.Extensions.Options.Options.Create(options));
         var claims = new List<Claim> { new("SessionId", "test") };
 
         // Act

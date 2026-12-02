@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Amazon.S3.Transfer;
 using ImageCompressor.Storage.Interfaces;
 using ImageCompressor.Storage.Options;
 using Microsoft.Extensions.Options;
@@ -13,16 +14,17 @@ internal class S3StorageService(
 {
     private readonly AwsOptions _options = options.Value;
 
-    public async Task UploadAsync(string key, byte[] data, string contentType, CancellationToken ct = default)
+    public async Task UploadAsync(string key, Stream content, string contentType, CancellationToken ct = default)
     {
-        using var stream = new MemoryStream(data);
-
-        await s3Client.PutObjectAsync(new PutObjectRequest
+        // TransferUtility switches to a multipart upload for large streams (a single PUT is limited to 5 GB).
+        using var transferUtility = new TransferUtility(s3Client);
+        await transferUtility.UploadAsync(new TransferUtilityUploadRequest
         {
             BucketName = _options.BucketName,
             Key = key,
-            InputStream = stream,
-            ContentType = contentType
+            InputStream = content,
+            ContentType = contentType,
+            AutoCloseStream = false
         }, ct);
     }
 
@@ -36,6 +38,18 @@ internal class S3StorageService(
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
             return null;
+        }
+    }
+
+    public async Task DeleteAsync(string key, CancellationToken ct = default)
+    {
+        try
+        {
+            await s3Client.DeleteObjectAsync(_options.BucketName, key, ct);
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            // Already gone.
         }
     }
 }

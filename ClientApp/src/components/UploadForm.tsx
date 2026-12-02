@@ -2,23 +2,32 @@ import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } fr
 import { useAuth } from '../auth/AuthContext'
 import { useI18n } from '../i18n/I18nContext'
 import { useObjectUrl } from '../hooks'
-import { ImageService, type CompressedImage } from '../services/api'
+import { ApiError, ImageService, MAX_FILE_SIZE, OUTPUT_FORMATS, type CompressedImage, type OutputFormat } from '../services/api'
 import { getErrorMessage, isUnauthorized } from '../utils/errors'
 import { formatBytes } from '../utils/format'
 
 export const DEFAULT_QUALITY = 75
 
-interface UploadFormProps {
-  onCompressed: (image: CompressedImage, originalFile: File) => void
+/** Browsers often report an empty or generic MIME type for these, so the extension is checked too. */
+const EXTRA_IMAGE_EXTENSIONS = /\.(heic|heif|avif)$/i
+
+function isImageFile(file: File): boolean {
+  return file.type.startsWith('image/') || EXTRA_IMAGE_EXTENSIONS.test(file.name)
 }
 
-export function UploadForm({ onCompressed }: UploadFormProps) {
+interface UploadFormProps {
+  /** Called when the original is uploaded and queued; compression continues in the background. */
+  onUploaded: (image: CompressedImage, originalFile: File) => void
+}
+
+export function UploadForm({ onUploaded }: UploadFormProps) {
   const { t, language } = useI18n()
   const { handleUnauthorized } = useAuth()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [file, setFile] = useState<File | null>(null)
   const [quality, setQuality] = useState(DEFAULT_QUALITY)
+  const [format, setFormat] = useState<OutputFormat | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -26,8 +35,12 @@ export function UploadForm({ onCompressed }: UploadFormProps) {
 
   const selectFile = (selected: File | undefined) => {
     if (!selected) return
-    if (!selected.type.startsWith('image/')) {
+    if (!isImageFile(selected)) {
       setError(t('upload.invalidType'))
+      return
+    }
+    if (selected.size > MAX_FILE_SIZE) {
+      setError(t('upload.tooLarge'))
       return
     }
     setError(null)
@@ -58,14 +71,18 @@ export function UploadForm({ onCompressed }: UploadFormProps) {
     setError(null)
     setIsLoading(true)
     try {
-      const image = await ImageService.upload(file, quality)
-      onCompressed(image, file)
+      const image = await ImageService.upload(file, quality, format)
+      onUploaded(image, file)
     } catch (err) {
       if (isUnauthorized(err)) {
         handleUnauthorized()
         return
       }
-      setError(getErrorMessage(err, t, { 400: 'upload.unsupported' }))
+      if (err instanceof ApiError && err.status === 400 && err.message.includes('megapixels')) {
+        setError(err.message)
+        return
+      }
+      setError(getErrorMessage(err, t, { 400: 'upload.unsupported', 413: 'upload.tooLarge', 503: 'upload.queueUnavailable' }))
     } finally {
       setIsLoading(false)
     }
@@ -88,7 +105,7 @@ export function UploadForm({ onCompressed }: UploadFormProps) {
         <input
           type="file"
           ref={fileInputRef}
-          accept="image/*"
+          accept="image/*,.heic,.heif,.avif"
           onChange={handleFileChange}
           disabled={isLoading}
           className="visually-hidden"
@@ -104,7 +121,13 @@ export function UploadForm({ onCompressed }: UploadFormProps) {
         >
           {file && preview ? (
             <div className="dropzone-preview">
-              <img src={preview} alt={t('upload.preview')} className="preview-image" />
+              <img
+                src={preview}
+                alt={t('upload.preview')}
+                className="preview-image"
+                // Formats like HEIC cannot be previewed by most browsers: hide the broken image.
+                onError={(e) => (e.currentTarget.style.visibility = 'hidden')}
+              />
               <div className="file-info">
                 <span className="file-name" title={file.name}>{file.name}</span>
                 <span className="file-size">{formatBytes(file.size, language, t)}</span>
@@ -147,6 +170,24 @@ export function UploadForm({ onCompressed }: UploadFormProps) {
             disabled={isLoading}
           />
           <p className="hint">{t('upload.qualityHint')}</p>
+        </div>
+
+        <div className="format-control">
+          <label htmlFor="format">{t('upload.format')}</label>
+          <select
+            id="format"
+            value={format ?? ''}
+            onChange={(e) => setFormat((e.target.value || null) as OutputFormat | null)}
+            disabled={isLoading}
+          >
+            <option value="">{t('upload.formatKeep')}</option>
+            {OUTPUT_FORMATS.map((value) => (
+              <option key={value} value={value}>
+                {value.toUpperCase()}
+              </option>
+            ))}
+          </select>
+          <p className="hint">{t('upload.formatHint')}</p>
         </div>
 
         <button type="submit" disabled={!file || isLoading} className="btn-primary btn-block">

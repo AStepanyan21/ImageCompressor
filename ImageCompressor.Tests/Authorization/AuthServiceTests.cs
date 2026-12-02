@@ -6,7 +6,7 @@ using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Exceptions;
 using ImageCompressor.Models.Request;
 using ImageCompressor.Models.Response;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 namespace ImageCompressor.Tests.Authorization;
@@ -16,6 +16,7 @@ public class AuthServiceTests
     private readonly Mock<IUserRepository> _userRepositoryMock;
     private readonly Mock<ICacheService> _cacheServiceMock;
     private readonly Mock<IJwtTokenService> _jwtTokenServiceMock;
+    private readonly PasswordHashService _passwordHashService = new();
     private readonly AuthService _authService;
 
     public AuthServiceTests()
@@ -27,7 +28,22 @@ public class AuthServiceTests
         _authService = new AuthService(
             _cacheServiceMock.Object,
             _userRepositoryMock.Object,
-            _jwtTokenServiceMock.Object);
+            _jwtTokenServiceMock.Object,
+            _passwordHashService,
+            NullLogger<AuthService>.Instance);
+    }
+
+    private static string LegacySha256Hash(string password) =>
+        Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(password)));
+
+    private void SetupUser(User user)
+    {
+        _userRepositoryMock
+            .Setup(r => r.GetUserByUsername(user.Username, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(user);
+        _jwtTokenServiceMock
+            .Setup(j => j.CreateJwt(It.IsAny<IEnumerable<System.Security.Claims.Claim>>()))
+            .Returns("jwt-token");
     }
 
     [Fact]
@@ -57,7 +73,10 @@ public class AuthServiceTests
         Assert.NotNull(result);
         Assert.Equal("testuser", result.Username);
         Assert.Equal("jwt-token", result.Token);
-        _userRepositoryMock.Verify(r => r.CreateUser(It.IsAny<CreateUserData>(), It.IsAny<CancellationToken>()), Times.Once);
+        _userRepositoryMock.Verify(r => r.CreateUser(
+            It.Is<CreateUserData>(d => d.HashedPassword != "password123"
+                                       && _passwordHashService.Verify(d.HashedPassword, "password123") == PasswordCheckResult.Success),
+            It.IsAny<CancellationToken>()), Times.Once);
         _cacheServiceMock.Verify(c => c.SetUserSessionAsync(It.IsAny<string>(), It.IsAny<UserSessionData>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -90,7 +109,7 @@ public class AuthServiceTests
         { 
             UserId = 1, 
             Username = "testuser", 
-            HashedPassword = Convert.ToBase64String(System.Security.Cryptography.SHA256.Create().ComputeHash(System.Text.Encoding.UTF8.GetBytes("password123")))
+            HashedPassword = _passwordHashService.Hash("password123")
         };
         
         _userRepositoryMock
@@ -124,7 +143,7 @@ public class AuthServiceTests
         { 
             UserId = 1, 
             Username = "testuser", 
-            HashedPassword = Convert.ToBase64String(System.Security.Cryptography.SHA256.Create().ComputeHash(System.Text.Encoding.UTF8.GetBytes("password123")))
+            HashedPassword = _passwordHashService.Hash("password123")
         };
         
         _userRepositoryMock
@@ -193,5 +212,54 @@ public class AuthServiceTests
 
         // Assert
         _cacheServiceMock.Verify(c => c.RemoveUserSessionAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Login_WithCurrentHash_DoesNotRehash()
+    {
+        SetupUser(new User { UserId = 1, Username = "testuser", HashedPassword = _passwordHashService.Hash("password123") });
+
+        await _authService.Login(new UserLoginRequestData { Username = "testuser", Password = "password123" });
+
+        _userRepositoryMock.Verify(r => r.UpdatePasswordHash(It.IsAny<uint>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Login_WithLegacySha256Hash_SucceedsAndUpgradesHash()
+    {
+        SetupUser(new User { UserId = 7, Username = "legacy", HashedPassword = LegacySha256Hash("password123") });
+
+        var result = await _authService.Login(new UserLoginRequestData { Username = "legacy", Password = "password123" });
+
+        Assert.Equal("jwt-token", result.Token);
+        _userRepositoryMock.Verify(r => r.UpdatePasswordHash(
+            7,
+            It.Is<string>(h => _passwordHashService.Verify(h, "password123") == PasswordCheckResult.Success),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Login_WithLegacyHashAndWrongPassword_ThrowsAndDoesNotRehash()
+    {
+        SetupUser(new User { UserId = 7, Username = "legacy", HashedPassword = LegacySha256Hash("password123") });
+
+        var ex = await Assert.ThrowsAsync<BaseExceptions>(() =>
+            _authService.Login(new UserLoginRequestData { Username = "legacy", Password = "wrong" }));
+
+        Assert.Equal(401, ex.StatusCode);
+        _userRepositoryMock.Verify(r => r.UpdatePasswordHash(It.IsAny<uint>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Login_WhenRehashFails_StillSucceeds()
+    {
+        SetupUser(new User { UserId = 7, Username = "legacy", HashedPassword = LegacySha256Hash("password123") });
+        _userRepositoryMock
+            .Setup(r => r.UpdatePasswordHash(It.IsAny<uint>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("db down"));
+
+        var result = await _authService.Login(new UserLoginRequestData { Username = "legacy", Password = "password123" });
+
+        Assert.Equal("jwt-token", result.Token);
     }
 }

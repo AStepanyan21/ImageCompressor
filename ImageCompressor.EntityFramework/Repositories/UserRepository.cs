@@ -11,6 +11,7 @@ public interface IUserRepository
     Task<User> CreateUser(CreateUserData createUserData, CancellationToken ct = default);
     Task<User> GetUserById(uint id, CancellationToken ct = default);
     Task<User> GetUserByUsername(string username, CancellationToken ct = default);
+    Task UpdatePasswordHash(uint userId, string hashedPassword, CancellationToken ct = default);
 }
 
 internal class UserRepository(
@@ -61,5 +62,17 @@ internal class UserRepository(
         }
 
         return user;
+    }
+
+    public async Task UpdatePasswordHash(uint userId, string hashedPassword, CancellationToken ct = default)
+    {
+        var updated = await context.Users
+            .Where(user => user.UserId == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.HashedPassword, hashedPassword), ct);
+
+        if (updated == 0)
+        {
+            throw new BaseExceptions("User not found", 404);
+        }
     }
 }

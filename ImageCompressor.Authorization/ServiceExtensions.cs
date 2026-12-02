@@ -69,6 +69,7 @@ public static class ServiceExtensions
         services.AddScoped<ICacheService, CacheService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
+        services.AddSingleton<IPasswordHashService, PasswordHashService>();
 
         return services;
     }

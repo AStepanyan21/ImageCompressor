@@ -122,7 +122,7 @@ export function ImageViewer({ images, index, onNavigate, onClose }: ImageViewerP
             </button>
           )}
           {/* key resets loading state when switching images */}
-          <ViewerImage key={image.id} src={image.url} alt={name} />
+          <ViewerImage key={image.id} src={image.url ?? ''} alt={name} />
           {hasNext && (
             <button
               type="button"
@@ -147,9 +147,18 @@ export function ImageViewer({ images, index, onNavigate, onClose }: ImageViewerP
               {image.quality > 0 && <> · {t('history.quality', { quality: image.quality })}</>}
             </span>
           </div>
-          <a href={image.downloadUrl} className="btn-primary btn-small" download>
-            {t('result.download')}
-          </a>
+          <div className="viewer-actions">
+            {image.originalDownloadUrl && (
+              <a href={image.originalDownloadUrl} className="btn-secondary btn-small" download>
+                {t('result.downloadOriginal')}
+              </a>
+            )}
+            {image.downloadUrl && (
+              <a href={image.downloadUrl} className="btn-primary btn-small" download>
+                {t('result.download')}
+              </a>
+            )}
+          </div>
         </footer>
       </div>
     </div>

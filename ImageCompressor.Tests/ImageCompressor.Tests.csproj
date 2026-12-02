@@ -17,6 +17,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 
@@ -26,6 +30,8 @@
     <ProjectReference Include="..\ImageCompressor.Exceptions\ImageCompressor.Exceptions.csproj" />
     <ProjectReference Include="..\ImageCompressor.EntityFramework\ImageCompressor.EntityFramework.csproj" />
     <ProjectReference Include="..\ImageCompressor.Models\ImageCompressor.Models.csproj" />
+    <ProjectReference Include="..\ImageCompressor.Processing\ImageCompressor.Processing.csproj" />
+    <ProjectReference Include="..\ImageCompressor\ImageCompressor.csproj" />
   </ItemGroup>
 
 </Project>

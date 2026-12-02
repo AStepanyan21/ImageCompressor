@@ -15,10 +15,13 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options): D
             .WithMany(d => d.CompressedImages)
             .HasForeignKey(u => u.UserId);
         
+        modelBuilder.Entity<CompressedImage>()
+            .Property(p => p.Status)
+            .HasConversion<string>()
+            .HasMaxLength(16);
+
         modelBuilder.Entity<User>()
             .HasIndex(u => u.Username)
             .IsUnique();
-        
-        
     }
 }

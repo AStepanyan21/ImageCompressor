@@ -27,13 +27,20 @@ export function makeImage(overrides: Partial<CompressedImage> = {}): CompressedI
   return {
     id: 1,
     originalFileName: 'photo.jpg',
+    status: 'Completed',
+    errorMessage: null,
     contentType: 'image/jpeg',
+    originalContentType: 'image/jpeg',
     originalSize: 2048,
     compressedSize: 1024,
     quality: 75,
+    targetFormat: null,
     createdAt: '2026-11-27T10:00:00Z',
+    processedAt: '2026-11-27T10:00:05Z',
     url: '/api/image/1/content',
     downloadUrl: '/api/image/1/content?download=true',
+    originalUrl: '/api/image/1/original',
+    originalDownloadUrl: '/api/image/1/original?download=true',
     ...overrides,
   }
 }
