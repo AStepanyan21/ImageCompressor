@@ -5,22 +5,23 @@ namespace ImageCompressor.Mapping;
 
 public static class ImageResponseMapper
 {
-    public static CompressedImageResponseData ToResponse(this CompressedImage image)
+    public static ProcessedImageResponseData ToResponse(this ProcessedImage image)
     {
-        var baseUrl = $"/api/image/{image.CompressedImageId}";
-        var isReady = image.Status == ImageProcessingStatus.Completed && image.StorageKey is not null;
+        var baseUrl = $"/api/image/{image.ProcessedImageId}";
+        var isReady = image.Status == ImageProcessingStatus.Completed && image.ResultStorageKey is not null;
         var hasOriginal = image.OriginalStorageKey is not null;
 
-        return new CompressedImageResponseData
+        return new ProcessedImageResponseData
         {
-            Id = image.CompressedImageId,
+            Id = image.ProcessedImageId,
+            Operation = image.Operation.ToString(),
             OriginalFileName = image.OriginalFileName,
             Status = image.Status.ToString(),
             ErrorMessage = image.Status == ImageProcessingStatus.Failed ? image.ErrorMessage : null,
-            ContentType = image.ContentType,
+            ResultContentType = image.ResultContentType,
             OriginalContentType = image.OriginalContentType,
             OriginalSize = image.OriginalSize,
-            CompressedSize = image.CompressedSize,
+            ResultSize = image.ResultSize,
             Quality = image.Quality,
             TargetFormat = image.TargetFormat,
             CreatedAt = DateTime.SpecifyKind(image.CreatedAt, DateTimeKind.Utc),

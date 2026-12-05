@@ -22,26 +22,24 @@ namespace ImageCompressor.EntityFramework.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("ImageCompressor.EntityFramework.Models.CompressedImage", b =>
+            modelBuilder.Entity("ImageCompressor.EntityFramework.Models.ProcessedImage", b =>
                 {
-                    b.Property<long>("CompressedImageId")
+                    b.Property<long>("ProcessedImageId")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("CompressedImageId"));
-
-                    b.Property<long>("CompressedSize")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("ContentType")
-                        .IsRequired()
-                        .HasColumnType("text");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ProcessedImageId"));
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("ErrorMessage")
                         .HasColumnType("text");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
 
                     b.Property<string>("OriginalContentType")
                         .HasColumnType("text");
@@ -59,16 +57,23 @@ namespace ImageCompressor.EntityFramework.Migrations
                     b.Property<DateTime?>("ProcessedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<int>("Quality")
+                    b.Property<int?>("Quality")
                         .HasColumnType("integer");
+
+                    b.Property<string>("ResultContentType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("ResultSize")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ResultStorageKey")
+                        .HasColumnType("text");
 
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
-
-                    b.Property<string>("StorageKey")
-                        .HasColumnType("text");
 
                     b.Property<string>("TargetFormat")
                         .HasColumnType("text");
@@ -76,11 +81,11 @@ namespace ImageCompressor.EntityFramework.Migrations
                     b.Property<long>("UserId")
                         .HasColumnType("bigint");
 
-                    b.HasKey("CompressedImageId");
+                    b.HasKey("ProcessedImageId");
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("CompressedImages");
+                    b.ToTable("ProcessedImages");
                 });
 
             modelBuilder.Entity("ImageCompressor.EntityFramework.Models.User", b =>
@@ -107,10 +112,10 @@ namespace ImageCompressor.EntityFramework.Migrations
                     b.ToTable("Users");
                 });
 
-            modelBuilder.Entity("ImageCompressor.EntityFramework.Models.CompressedImage", b =>
+            modelBuilder.Entity("ImageCompressor.EntityFramework.Models.ProcessedImage", b =>
                 {
                     b.HasOne("ImageCompressor.EntityFramework.Models.User", "User")
-                        .WithMany("CompressedImages")
+                        .WithMany("ProcessedImages")
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -120,7 +125,7 @@ namespace ImageCompressor.EntityFramework.Migrations
 
             modelBuilder.Entity("ImageCompressor.EntityFramework.Models.User", b =>
                 {
-                    b.Navigation("CompressedImages");
+                    b.Navigation("ProcessedImages");
                 });
 #pragma warning restore 612, 618
         }

@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
-import { CompressionResult } from '../components/CompressionResult'
 import { ImageHistory, type HistoryStatus } from '../components/ImageHistory'
-import { UploadForm } from '../components/UploadForm'
+import { ImageToolForm } from '../components/ImageToolForm'
+import { ProcessingResult } from '../components/ProcessingResult'
 import { useI18n } from '../i18n/I18nContext'
 import { useImageUpdates } from '../realtime/useImageUpdates'
-import { ApiError, ImageService, isInProgress, type CompressedImage, type ImageStatus } from '../services/api'
+import {
+  ApiError,
+  ImageService,
+  isInProgress,
+  type ImageOperation,
+  type ImageStatus,
+  type ProcessedImage,
+} from '../services/api'
 import { isUnauthorized } from '../utils/errors'
 
 /** Fallback in case a SignalR event is missed (hub not connected yet, network blip, ...). */
@@ -19,17 +26,22 @@ interface LastResult {
 const STATUS_ORDER: Record<ImageStatus, number> = { Pending: 0, Processing: 1, Completed: 2, Failed: 2 }
 
 /** Inserts or replaces an image, never moving it back to an earlier status (events and responses may race). */
-function upsertImage(list: CompressedImage[], image: CompressedImage): CompressedImage[] {
+function upsertImage(list: ProcessedImage[], image: ProcessedImage): ProcessedImage[] {
   const existing = list.find((item) => item.id === image.id)
   if (!existing) return [image, ...list]
   if (STATUS_ORDER[existing.status] > STATUS_ORDER[image.status]) return list
   return list.map((item) => (item.id === image.id ? image : item))
 }
 
-export function Upload() {
+interface ImageToolPageProps {
+  operation: ImageOperation
+}
+
+/** Upload form, latest result and history of one operation (compression or conversion). */
+export function ImageToolPage({ operation }: ImageToolPageProps) {
   const { t } = useI18n()
   const { handleUnauthorized } = useAuth()
-  const [history, setHistory] = useState<CompressedImage[]>([])
+  const [history, setHistory] = useState<ProcessedImage[]>([])
   const [historyStatus, setHistoryStatus] = useState<HistoryStatus>('loading')
   const [lastResult, setLastResult] = useState<LastResult | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -37,7 +49,7 @@ export function Upload() {
   // State is only updated after the request settles (initial status is already 'loading').
   const fetchHistory = useCallback(async () => {
     try {
-      setHistory(await ImageService.list())
+      setHistory(await ImageService.list(operation))
       setHistoryStatus('ready')
     } catch (err) {
       if (isUnauthorized(err)) {
@@ -46,7 +58,7 @@ export function Upload() {
       }
       setHistoryStatus('error')
     }
-  }, [handleUnauthorized])
+  }, [operation, handleUnauthorized])
 
   useEffect(() => {
     // False positive: fetchHistory only sets state after the request resolves.
@@ -54,9 +66,14 @@ export function Upload() {
     fetchHistory()
   }, [fetchHistory])
 
-  const applyUpdate = useCallback((image: CompressedImage) => {
-    setHistory((prev) => upsertImage(prev, image))
-  }, [])
+  const applyUpdate = useCallback(
+    (image: ProcessedImage) => {
+      // The hub sends updates of every operation; the other page shows the rest.
+      if (image.operation !== operation) return
+      setHistory((prev) => upsertImage(prev, image))
+    },
+    [operation],
+  )
 
   useImageUpdates({ onImageUpdated: applyUpdate, onReconnected: fetchHistory })
 
@@ -88,7 +105,7 @@ export function Upload() {
     fetchHistory()
   }
 
-  const handleUploaded = (image: CompressedImage, originalFile: File) => {
+  const handleUploaded = (image: ProcessedImage, originalFile: File) => {
     setLastResult({ id: image.id, originalFile })
     applyUpdate(image)
   }
@@ -98,7 +115,7 @@ export function Upload() {
     setLastResult((prev) => (prev?.id === id ? null : prev))
   }
 
-  const handleDelete = async (image: CompressedImage) => {
+  const handleDelete = async (image: ProcessedImage) => {
     const name = image.originalFileName || t('history.untitled')
     if (!window.confirm(t('history.deleteConfirm', { name }))) return
 
@@ -124,10 +141,11 @@ export function Upload() {
   return (
     <div className="upload-page">
       <div className="upload-grid">
-        <UploadForm onUploaded={handleUploaded} />
-        {lastResult && resultImage && <CompressionResult image={resultImage} originalFile={lastResult.originalFile} />}
+        <ImageToolForm operation={operation} onUploaded={handleUploaded} />
+        {lastResult && resultImage && <ProcessingResult image={resultImage} originalFile={lastResult.originalFile} />}
       </div>
       <ImageHistory
+        operation={operation}
         images={history}
         status={historyStatus}
         onRetry={retryHistory}

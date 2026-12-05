@@ -8,29 +8,29 @@ using Moq;
 
 namespace ImageCompressor.Tests.Processing;
 
-public class CompressImageFaultConsumerTests
+public class ProcessImageFaultConsumerTests
 {
-    private readonly Mock<ICompressedImageRepository> _repository = new();
-    private readonly Mock<ConsumeContext<Fault<CompressImage>>> _context = new();
+    private readonly Mock<IProcessedImageRepository> _repository = new();
+    private readonly Mock<ConsumeContext<Fault<ProcessImage>>> _context = new();
 
-    public CompressImageFaultConsumerTests()
+    public ProcessImageFaultConsumerTests()
     {
-        var fault = new Mock<Fault<CompressImage>>();
-        fault.SetupGet(f => f.Message).Returns(new CompressImage(5));
+        var fault = new Mock<Fault<ProcessImage>>();
+        fault.SetupGet(f => f.Message).Returns(new ProcessImage(5));
         fault.SetupGet(f => f.Exceptions).Returns([]);
         _context.SetupGet(c => c.Message).Returns(fault.Object);
         _context.SetupGet(c => c.CancellationToken).Returns(CancellationToken.None);
     }
 
-    private CompressImageFaultConsumer CreateConsumer() =>
-        new(_repository.Object, NullLogger<CompressImageFaultConsumer>.Instance);
+    private ProcessImageFaultConsumer CreateConsumer() =>
+        new(_repository.Object, NullLogger<ProcessImageFaultConsumer>.Instance);
 
     [Fact]
     public async Task Consume_MarksImageFailedAndNotifies()
     {
-        _repository.Setup(r => r.FindCompressedImage(5, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CompressedImage { CompressedImageId = 5, UserId = 3 });
-        _repository.Setup(r => r.MarkFailed(5, CompressImageFaultConsumer.ErrorMessage, It.IsAny<CancellationToken>()))
+        _repository.Setup(r => r.FindProcessedImage(5, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessedImage { ProcessedImageId = 5, UserId = 3 });
+        _repository.Setup(r => r.MarkFailed(5, ProcessImageFaultConsumer.ErrorMessage, It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         await CreateConsumer().Consume(_context.Object);
@@ -43,8 +43,8 @@ public class CompressImageFaultConsumerTests
     [Fact]
     public async Task Consume_AlreadyCompleted_DoesNotNotify()
     {
-        _repository.Setup(r => r.FindCompressedImage(5, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CompressedImage { CompressedImageId = 5, UserId = 3, Status = ImageProcessingStatus.Completed });
+        _repository.Setup(r => r.FindProcessedImage(5, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessedImage { ProcessedImageId = 5, UserId = 3, Status = ImageProcessingStatus.Completed });
         _repository.Setup(r => r.MarkFailed(5, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
         await CreateConsumer().Consume(_context.Object);

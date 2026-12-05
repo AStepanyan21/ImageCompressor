@@ -21,7 +21,7 @@ namespace ImageCompressor.Controllers;
 public class ImageController(
     IStorageService storageService,
     IImageCompressionService compressor,
-    ICompressedImageRepository compressedImageRepository,
+    IProcessedImageRepository processedImageRepository,
     ISendEndpointProvider sendEndpointProvider,
     ILogger<ImageController> logger) : ControllerBase
 {
@@ -34,53 +34,151 @@ public class ImageController(
 
     private static readonly TimeSpan QueueSendTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>History of the current user, newest first.</summary>
+    /// <param name="operation">"compress" or "convert"; all operations when omitted.</param>
+    /// <param name="ct">Cancellation token.</param>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<CompressedImageResponseData>>> GetCompressedImages(CancellationToken ct)
+    public async Task<ActionResult<IEnumerable<ProcessedImageResponseData>>> GetProcessedImages(
+        [FromQuery] string? operation = null,
+        CancellationToken ct = default)
     {
-        var userId = User.GetCurrentUserId();
-        var images = await compressedImageRepository.GetCompressedImagesByUserId(userId, ct);
+        ImageOperation? filter = null;
+        if (!string.IsNullOrWhiteSpace(operation))
+        {
+            if (!Enum.TryParse<ImageOperation>(operation, ignoreCase: true, out var parsed)
+                || !Enum.IsDefined(parsed))
+                throw new BaseExceptions("Unsupported operation. Supported: compress, convert", 400);
+            filter = parsed;
+        }
 
+        var images = await processedImageRepository.GetProcessedImagesByUserId(User.GetCurrentUserId(), filter, ct);
         return Ok(images.Select(image => image.ToResponse()));
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<CompressedImageResponseData>> GetCompressedImage(uint id, CancellationToken ct)
+    public async Task<ActionResult<ProcessedImageResponseData>> GetProcessedImage(uint id, CancellationToken ct)
     {
-        var image = await compressedImageRepository.GetCompressedImage(id, User.GetCurrentUserId(), ct);
+        var image = await processedImageRepository.GetProcessedImage(id, User.GetCurrentUserId(), ct);
         return Ok(image.ToResponse());
     }
 
     /// <summary>
-    /// Stores the original and queues it for compression. Returns 202 with the image in "Pending" state;
-    /// progress is pushed through the SignalR hub and visible in <c>GET /api/image/{id}</c>.
+    /// Stores the original and queues it for compression in its own format (HEIC/HEIF becomes JPEG).
+    /// Returns 202 with the image in "Pending" state; progress is pushed through the SignalR hub and
+    /// visible in <c>GET /api/image/{id}</c>.
     /// </summary>
-    [HttpPost("upload")]
+    [HttpPost("compress")]
     [UploadSizeLimit(MaxUploadRequestSize, FileTooLargeMessage)]
     [RequestSizeLimit(MaxUploadRequestSize)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxUploadRequestSize)]
-    public async Task<ActionResult<CompressedImageResponseData>> UploadAndCompress(
+    public async Task<ActionResult<ProcessedImageResponseData>> Compress(
         IFormFile? file,
         [FromForm] int quality = CompressionQuality.Default,
-        [FromForm] string? format = null,
         CancellationToken ct = default)
+    {
+        ValidateFile(file);
+        ValidateQuality(quality);
+
+        return await StoreAndQueue(file!, ImageOperation.Compress, quality, targetFormat: null, ct);
+    }
+
+    /// <summary>
+    /// Stores the original and queues its conversion to <paramref name="format"/>. <paramref name="quality"/>
+    /// applies to lossy formats (JPEG, WebP, AVIF, default 90); other formats are converted losslessly.
+    /// Returns 202 like <see cref="Compress"/>.
+    /// </summary>
+    [HttpPost("convert")]
+    [UploadSizeLimit(MaxUploadRequestSize, FileTooLargeMessage)]
+    [RequestSizeLimit(MaxUploadRequestSize)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxUploadRequestSize)]
+    public async Task<ActionResult<ProcessedImageResponseData>> Convert(
+        IFormFile? file,
+        [FromForm] string? format = null,
+        [FromForm] int? quality = null,
+        CancellationToken ct = default)
+    {
+        ValidateFile(file);
+
+        if (string.IsNullOrWhiteSpace(format))
+            throw new BaseExceptions("Output format is required", 400);
+        if (!OutputFormats.TryParse(format, out var targetFormat))
+            throw new BaseExceptions(
+                $"Unsupported output format. Supported: {string.Join(", ", OutputFormats.All.Select(f => f.ToName()))}", 400);
+
+        int? effectiveQuality = null;
+        if (targetFormat.IsLossy())
+        {
+            effectiveQuality = quality ?? CompressionQuality.ConversionDefault;
+            ValidateQuality(effectiveQuality.Value);
+        }
+
+        return await StoreAndQueue(file!, ImageOperation.Convert, effectiveQuality, targetFormat, ct);
+    }
+
+    [HttpGet("{id}/content")]
+    public async Task<IActionResult> GetProcessedImageContent(
+        uint id,
+        [FromQuery] bool download = false,
+        CancellationToken ct = default)
+    {
+        var image = await processedImageRepository.GetProcessedImage(id, User.GetCurrentUserId(), ct);
+        if (image.Status != ImageProcessingStatus.Completed || image.ResultStorageKey is null)
+            throw new BaseExceptions("Image is not ready yet", 409);
+
+        return await StreamFromStorage(
+            image.ResultStorageKey, image.ResultContentType, BuildDownloadFileName(image), download, ct);
+    }
+
+    [HttpGet("{id}/original")]
+    public async Task<IActionResult> GetOriginalImageContent(
+        uint id,
+        [FromQuery] bool download = false,
+        CancellationToken ct = default)
+    {
+        var image = await processedImageRepository.GetProcessedImage(id, User.GetCurrentUserId(), ct);
+        if (image.OriginalStorageKey is null)
+            throw new BaseExceptions("Original file is not available", 404);
+
+        return await StreamFromStorage(
+            image.OriginalStorageKey, image.OriginalContentType, image.OriginalFileName, download, ct);
+    }
+
+    /// <summary>Deletes the history entry with its original and result files.</summary>
+    [HttpDelete("{id}")]
+    public async Task<IActionResult> DeleteProcessedImage(uint id, CancellationToken ct)
+    {
+        var image = await processedImageRepository.DeleteProcessedImage(id, User.GetCurrentUserId(), ct);
+
+        // The DB row is the source of truth and is already gone; files are removed best effort.
+        // If the worker is processing this image right now, it notices the missing row and drops its result.
+        await DeleteFromStorage(image.ResultStorageKey);
+        await DeleteFromStorage(image.OriginalStorageKey);
+
+        return NoContent();
+    }
+
+    private static void ValidateFile(IFormFile? file)
     {
         if (file == null || file.Length == 0)
             throw new BaseExceptions("File is empty", 400);
         if (file.Length > ImageLimits.MaxFileSize)
             throw new BaseExceptions(FileTooLargeMessage, StatusCodes.Status413PayloadTooLarge);
+    }
+
+    private static void ValidateQuality(int quality)
+    {
         if (quality is < CompressionQuality.Min or > CompressionQuality.Max)
             throw new BaseExceptions(
                 $"Quality must be between {CompressionQuality.Min} and {CompressionQuality.Max}", 400);
+    }
 
-        OutputFormat? targetFormat = null;
-        if (!string.IsNullOrWhiteSpace(format))
-        {
-            if (!OutputFormats.TryParse(format, out var parsed))
-                throw new BaseExceptions(
-                    $"Unsupported output format. Supported: {string.Join(", ", OutputFormats.All.Select(f => f.ToName()))}", 400);
-            targetFormat = parsed;
-        }
-
+    private async Task<ActionResult<ProcessedImageResponseData>> StoreAndQueue(
+        IFormFile file,
+        ImageOperation operation,
+        int? quality,
+        OutputFormat? targetFormat,
+        CancellationToken ct)
+    {
         var userId = User.GetCurrentUserId();
 
         // ASP.NET Core buffers large multipart files to disk, so this stream is seekable and not held in memory.
@@ -88,15 +186,19 @@ public class ImageController(
         // Reject non-images and oversized images right away instead of failing later in the worker.
         var info = await compressor.IdentifyAsync(inputStream, ct);
 
+        if (targetFormat is { } target && target.MimeType() == info.ContentType)
+            throw new BaseExceptions($"Image is already in {target.ToName().ToUpperInvariant()} format", 400);
+
         // Never use the client-provided file name as an object key.
         var originalKey = $"originals/{userId}/{Guid.NewGuid():N}{info.FileExtension}";
         await storageService.UploadAsync(originalKey, inputStream, info.ContentType, ct);
 
-        CompressedImage image;
+        ProcessedImage image;
         try
         {
-            image = await compressedImageRepository.CreateCompressedImage(new CompressedImageData
+            image = await processedImageRepository.CreateProcessedImage(new ProcessedImageData
             {
+                Operation = operation,
                 OriginalStorageKey = originalKey,
                 OriginalFileName = SanitizeFileName(file.FileName, info.FileExtension),
                 OriginalContentType = info.ContentType,
@@ -112,67 +214,26 @@ public class ImageController(
             throw;
         }
 
-        await QueueCompression(image);
+        await QueueProcessing(image);
 
-        return AcceptedAtAction(nameof(GetCompressedImage), new { id = image.CompressedImageId }, image.ToResponse());
+        return AcceptedAtAction(nameof(GetProcessedImage), new { id = image.ProcessedImageId }, image.ToResponse());
     }
 
-    [HttpGet("{id}/content")]
-    public async Task<IActionResult> GetCompressedImageContent(
-        uint id,
-        [FromQuery] bool download = false,
-        CancellationToken ct = default)
-    {
-        var image = await compressedImageRepository.GetCompressedImage(id, User.GetCurrentUserId(), ct);
-        if (image.Status != ImageProcessingStatus.Completed || image.StorageKey is null)
-            throw new BaseExceptions("Image is not ready yet", 409);
-
-        return await StreamFromStorage(image.StorageKey, image.ContentType, BuildDownloadFileName(image), download, ct);
-    }
-
-    [HttpGet("{id}/original")]
-    public async Task<IActionResult> GetOriginalImageContent(
-        uint id,
-        [FromQuery] bool download = false,
-        CancellationToken ct = default)
-    {
-        var image = await compressedImageRepository.GetCompressedImage(id, User.GetCurrentUserId(), ct);
-        if (image.OriginalStorageKey is null)
-            throw new BaseExceptions("Original file is not available", 404);
-
-        return await StreamFromStorage(
-            image.OriginalStorageKey, image.OriginalContentType, image.OriginalFileName, download, ct);
-    }
-
-    /// <summary>Deletes the history entry with its original and compressed files.</summary>
-    [HttpDelete("{id}")]
-    public async Task<IActionResult> DeleteCompressedImage(uint id, CancellationToken ct)
-    {
-        var image = await compressedImageRepository.DeleteCompressedImage(id, User.GetCurrentUserId(), ct);
-
-        // The DB row is the source of truth and is already gone; files are removed best effort.
-        // If the worker is processing this image right now, it notices the missing row and drops its result.
-        await DeleteFromStorage(image.StorageKey);
-        await DeleteFromStorage(image.OriginalStorageKey);
-
-        return NoContent();
-    }
-
-    private async Task QueueCompression(CompressedImage image)
+    private async Task QueueProcessing(ProcessedImage image)
     {
         try
         {
             using var timeout = new CancellationTokenSource(QueueSendTimeout);
-            var endpoint = await sendEndpointProvider.GetSendEndpoint(QueueNames.CompressImageAddress);
-            await endpoint.Send(new CompressImage(image.CompressedImageId), timeout.Token);
+            var endpoint = await sendEndpointProvider.GetSendEndpoint(QueueNames.ProcessImageAddress);
+            await endpoint.Send(new ProcessImage(image.ProcessedImageId), timeout.Token);
         }
         catch (Exception ex)
         {
             // Not tied to the request token: the record must not stay "Pending" forever.
-            logger.LogError(ex, "Failed to queue image {ImageId} for compression", image.CompressedImageId);
-            await compressedImageRepository.MarkFailed(
-                image.CompressedImageId, "Compression service is unavailable", CancellationToken.None);
-            throw new BaseExceptions("Compression service is unavailable, try again later", 503);
+            logger.LogError(ex, "Failed to queue image {ImageId} for processing", image.ProcessedImageId);
+            await processedImageRepository.MarkFailed(
+                image.ProcessedImageId, "Image processing service is unavailable", CancellationToken.None);
+            throw new BaseExceptions("Image processing service is unavailable, try again later", 503);
         }
     }
 
@@ -220,12 +281,14 @@ public class ImageController(
         return name.Length > MaxFileNameLength ? name[..MaxFileNameLength] : name;
     }
 
-    private static string BuildDownloadFileName(CompressedImage image)
+    private static string BuildDownloadFileName(ProcessedImage image)
     {
         var baseName = Path.GetFileNameWithoutExtension(image.OriginalFileName);
         if (string.IsNullOrWhiteSpace(baseName))
-            baseName = $"image-{image.CompressedImageId}";
+            baseName = $"image-{image.ProcessedImageId}";
 
-        return $"{baseName}-compressed{Path.GetExtension(image.StorageKey)}";
+        // A conversion changes the extension, which already tells the files apart.
+        var suffix = image.Operation == ImageOperation.Convert ? string.Empty : "-compressed";
+        return $"{baseName}{suffix}{Path.GetExtension(image.ResultStorageKey)}";
     }
 }

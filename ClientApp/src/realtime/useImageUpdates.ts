@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr'
-import type { CompressedImage } from '../services/api'
+import type { ProcessedImage } from '../services/api'
 
 /** Same-origin hub (Vite proxies /hubs in dev), so the HttpOnly auth cookie is sent with the connection. */
 export const IMAGE_HUB_URL = '/hubs/images'
@@ -8,7 +8,7 @@ const IMAGE_UPDATED = 'imageUpdated'
 
 interface ImageUpdatesHandlers {
   /** Called with the full updated image whenever its processing status changes. */
-  onImageUpdated: (image: CompressedImage) => void
+  onImageUpdated: (image: ProcessedImage) => void
   /** Called after a dropped connection is restored: events may have been missed meanwhile. */
   onReconnected?: () => void
 }
@@ -35,7 +35,7 @@ export function useImageUpdates(handlers: ImageUpdatesHandlers) {
     }
 
     // The handler must not return a value: SignalR would treat it as a client result the server did not ask for.
-    connection.on(IMAGE_UPDATED, (image: CompressedImage) => {
+    connection.on(IMAGE_UPDATED, (image: ProcessedImage) => {
       handlersRef.current.onImageUpdated(image)
     })
     connection.onreconnected(() => handlersRef.current.onReconnected?.())

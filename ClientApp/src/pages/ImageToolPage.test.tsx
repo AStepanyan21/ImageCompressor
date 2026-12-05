@@ -1,7 +1,7 @@
 import { act, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { Upload } from './Upload'
-import { ApiError, AuthService, ImageService, type CompressedImage } from '../services/api'
+import { ImageToolPage } from './ImageToolPage'
+import { ApiError, AuthService, ImageService, type ProcessedImage } from '../services/api'
 import { makeImage, renderWithProviders } from '../test/utils'
 
 vi.mock('../services/api', async (importOriginal) => {
@@ -9,14 +9,14 @@ vi.mock('../services/api', async (importOriginal) => {
   return {
     ...actual,
     AuthService: { register: vi.fn(), login: vi.fn(), logout: vi.fn(), me: vi.fn() },
-    ImageService: { upload: vi.fn(), list: vi.fn(), get: vi.fn(), remove: vi.fn() },
+    ImageService: { compress: vi.fn(), convert: vi.fn(), list: vi.fn(), get: vi.fn(), remove: vi.fn() },
   }
 })
 
 // The real hook opens a SignalR connection; tests push updates through the captured handler instead.
-let pushImageUpdate: ((image: CompressedImage) => void) | null = null
+let pushImageUpdate: ((image: ProcessedImage) => void) | null = null
 vi.mock('../realtime/useImageUpdates', () => ({
-  useImageUpdates: ({ onImageUpdated }: { onImageUpdated: (image: CompressedImage) => void }) => {
+  useImageUpdates: ({ onImageUpdated }: { onImageUpdated: (image: ProcessedImage) => void }) => {
     pushImageUpdate = onImageUpdated
   },
 }))
@@ -27,7 +27,10 @@ function selectFile(file: File) {
   fireEvent.change(screen.getByTestId('file-input'), { target: { files: [file] } })
 }
 
-describe('Upload page', () => {
+const Upload = () => <ImageToolPage operation="Compress" />
+const Convert = () => <ImageToolPage operation="Convert" />
+
+describe('Compression page', () => {
   beforeEach(() => {
     vi.mocked(AuthService.me).mockResolvedValue({ username: 'testuser' })
     vi.mocked(ImageService.list).mockResolvedValue([])
@@ -57,10 +60,10 @@ describe('Upload page', () => {
 
   it('uploads, shows the queued state and the result once the hub reports completion', async () => {
     const pending = makeImage({
-      id: 7, status: 'Pending', originalSize: 2048, compressedSize: 0, quality: 40,
-      contentType: '', url: null, downloadUrl: null,
+      id: 7, status: 'Pending', originalSize: 2048, resultSize: 0, quality: 40,
+      resultContentType: '', url: null, downloadUrl: null,
     })
-    vi.mocked(ImageService.upload).mockResolvedValue(pending)
+    vi.mocked(ImageService.compress).mockResolvedValue(pending)
 
     renderWithProviders(<Upload />)
     await screen.findByText(/No compressed images yet/)
@@ -69,17 +72,17 @@ describe('Upload page', () => {
     fireEvent.change(screen.getByLabelText('Quality'), { target: { value: '40' } })
     fireEvent.click(screen.getByRole('button', { name: 'Compress' }))
 
-    await waitFor(() => expect(ImageService.upload).toHaveBeenCalledWith(expect.any(File), 40, null))
+    await waitFor(() => expect(ImageService.compress).toHaveBeenCalledWith(expect.any(File), 40))
     expect(await screen.findByText('Queued for compression…')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Upload history' })).getByText('Queued')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Compression history' })).getByText('Queued')).toBeInTheDocument()
 
-    act(() => pushImageUpdate?.(makeImage({ id: 7, originalSize: 2048, compressedSize: 512, quality: 40 })))
+    act(() => pushImageUpdate?.(makeImage({ id: 7, originalSize: 2048, resultSize: 512, quality: 40 })))
 
     expect(await screen.findByRole('heading', { name: 'Done!' })).toBeInTheDocument()
     expect(screen.getByText('Saved 75%')).toBeInTheDocument()
     expect(await screen.findByRole('slider', { name: /Comparison divider/ })).toHaveAttribute('aria-valuenow', '50')
 
-    const history = screen.getByRole('region', { name: 'Upload history' })
+    const history = screen.getByRole('region', { name: 'Compression history' })
     expect(within(history).getByText('photo.jpg')).toBeInTheDocument()
     expect(within(history).getByRole('link', { name: 'Download' })).toHaveAttribute(
       'href',
@@ -88,7 +91,7 @@ describe('Upload page', () => {
   })
 
   it('shows an error when the server cannot read the image', async () => {
-    vi.mocked(ImageService.upload).mockRejectedValue(new ApiError('File is not a supported image', 400))
+    vi.mocked(ImageService.compress).mockRejectedValue(new ApiError('File is not a supported image', 400))
     renderWithProviders(<Upload />)
     selectFile(jpeg())
     fireEvent.click(screen.getByRole('button', { name: 'Compress' }))
@@ -116,16 +119,21 @@ describe('Upload page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     expect(await screen.findByText(/No compressed images yet/)).toBeInTheDocument()
     expect(ImageService.list).toHaveBeenCalledTimes(2)
+    expect(ImageService.list).toHaveBeenCalledWith('Compress')
   })
 
-  it('sends the chosen output format', async () => {
-    vi.mocked(ImageService.upload).mockResolvedValue(makeImage({ id: 3, status: 'Pending', url: null, downloadUrl: null }))
+  it('has no output format choice', () => {
     renderWithProviders(<Upload />)
-    selectFile(jpeg())
-    fireEvent.change(screen.getByLabelText('Output format'), { target: { value: 'avif' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Compress' }))
+    expect(screen.queryByLabelText('Convert to')).not.toBeInTheDocument()
+  })
 
-    await waitFor(() => expect(ImageService.upload).toHaveBeenCalledWith(expect.any(File), 75, 'avif'))
+  it('ignores live updates of conversions', async () => {
+    renderWithProviders(<Upload />)
+    await screen.findByText(/No compressed images yet/)
+
+    act(() => pushImageUpdate?.(makeImage({ id: 11, operation: 'Convert', originalFileName: 'other.png' })))
+
+    expect(screen.queryByText('other.png')).not.toBeInTheDocument()
   })
 
   it('accepts HEIC files even without an image MIME type', async () => {
@@ -142,7 +150,7 @@ describe('Upload page', () => {
     selectFile(huge)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('maximum size is 4 GB')
-    expect(ImageService.upload).not.toHaveBeenCalled()
+    expect(ImageService.compress).not.toHaveBeenCalled()
   })
 
   it('shows a failed image with its reason', async () => {
@@ -233,5 +241,106 @@ describe('Upload page', () => {
     expect(within(items[0]).getByRole('link', { name: 'Original' })).toHaveAttribute('href', '/api/image/1/original?download=true')
     expect(within(items[1]).queryByRole('link', { name: 'Original' })).not.toBeInTheDocument()
     expect(items[1]).toHaveTextContent('Original not kept')
+  })
+})
+
+describe('Conversion page', () => {
+  beforeEach(() => {
+    vi.mocked(AuthService.me).mockResolvedValue({ username: 'testuser' })
+    vi.mocked(ImageService.list).mockResolvedValue([])
+  })
+
+  it('loads only conversions and defaults to WebP at quality 90', async () => {
+    renderWithProviders(<Convert />)
+    expect(screen.getByRole('heading', { name: 'Convert an image' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Convert to')).toHaveValue('webp')
+    expect(screen.getByLabelText('Quality')).toHaveValue('90')
+    expect(await screen.findByText(/No converted images yet/)).toBeInTheDocument()
+    expect(ImageService.list).toHaveBeenCalledWith('Convert')
+  })
+
+  it('hides quality for lossless formats and sends none', async () => {
+    vi.mocked(ImageService.convert).mockResolvedValue(
+      makeImage({ id: 3, operation: 'Convert', status: 'Pending', url: null, downloadUrl: null }),
+    )
+    renderWithProviders(<Convert />)
+    selectFile(jpeg())
+    fireEvent.change(screen.getByLabelText('Convert to'), { target: { value: 'png' } })
+
+    expect(screen.queryByLabelText('Quality')).not.toBeInTheDocument()
+    expect(screen.getByText(/without losing quality/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Convert' }))
+    await waitFor(() => expect(ImageService.convert).toHaveBeenCalledWith(expect.any(File), 'png', null))
+  })
+
+  it('sends quality for lossy formats', async () => {
+    vi.mocked(ImageService.convert).mockResolvedValue(
+      makeImage({ id: 3, operation: 'Convert', status: 'Pending', url: null, downloadUrl: null }),
+    )
+    renderWithProviders(<Convert />)
+    selectFile(jpeg())
+    fireEvent.change(screen.getByLabelText('Convert to'), { target: { value: 'avif' } })
+    fireEvent.change(screen.getByLabelText('Quality'), { target: { value: '60' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Convert' }))
+
+    await waitFor(() => expect(ImageService.convert).toHaveBeenCalledWith(expect.any(File), 'avif', 60))
+  })
+
+  it('does not convert an image to its own format', async () => {
+    renderWithProviders(<Convert />)
+    selectFile(jpeg())
+    fireEvent.change(screen.getByLabelText('Convert to'), { target: { value: 'jpeg' } })
+
+    expect(screen.getByText('The image is already in JPEG format. Choose another format.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Convert' })).toBeDisabled()
+  })
+
+  it('shows formats and sizes before and after in the history', async () => {
+    vi.mocked(ImageService.list).mockResolvedValue([
+      makeImage({
+        id: 8, operation: 'Convert', originalFileName: 'scan.png', targetFormat: 'webp', quality: null,
+        originalContentType: 'image/png', resultContentType: 'image/webp', originalSize: 4096, resultSize: 1024,
+      }),
+    ])
+    renderWithProviders(<Convert />)
+
+    const item = await screen.findByRole('listitem')
+    expect(item).toHaveTextContent('PNG 4 KB → WEBP 1 KB')
+    expect(item).not.toHaveTextContent('Quality')
+  })
+
+  it('shows the conversion result with both formats', async () => {
+    vi.mocked(ImageService.convert).mockResolvedValue(
+      makeImage({ id: 12, operation: 'Convert', status: 'Pending', url: null, downloadUrl: null }),
+    )
+    renderWithProviders(<Convert />)
+    selectFile(jpeg())
+    fireEvent.click(screen.getByRole('button', { name: 'Convert' }))
+    expect(await screen.findByText('Queued for conversion…')).toBeInTheDocument()
+
+    act(() => pushImageUpdate?.(makeImage({
+      id: 12, operation: 'Convert', targetFormat: 'webp', quality: 90,
+      originalContentType: 'image/jpeg', resultContentType: 'image/webp', originalSize: 2048, resultSize: 4096,
+    })))
+
+    expect(await screen.findByRole('heading', { name: 'Done!' })).toBeInTheDocument()
+    expect(screen.getByText('JPEG → WEBP')).toBeInTheDocument()
+    expect(screen.queryByText(/already well optimized/)).not.toBeInTheDocument()
+  })
+
+  it('shows a format badge instead of a preview for TIFF results', async () => {
+    vi.mocked(ImageService.list).mockResolvedValue([
+      makeImage({
+        id: 13, operation: 'Convert', originalFileName: 'scan.png', targetFormat: 'tiff', quality: null,
+        originalContentType: 'image/png', resultContentType: 'image/tiff',
+      }),
+    ])
+    renderWithProviders(<Convert />)
+
+    const item = await screen.findByRole('listitem')
+    expect(within(item).getByText('TIFF')).toBeInTheDocument()
+    expect(within(item).queryByRole('button', { name: 'Open scan.png' })).not.toBeInTheDocument()
+    expect(within(item).getByRole('link', { name: 'Download' })).toBeInTheDocument()
   })
 })

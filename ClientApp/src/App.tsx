@@ -5,7 +5,7 @@ import { Layout } from './components/Layout'
 import { I18nProvider } from './i18n/I18nContext'
 import { Login } from './pages/Login'
 import { Register } from './pages/Register'
-import { Upload } from './pages/Upload'
+import { ImageToolPage } from './pages/ImageToolPage'
 import './App.css'
 
 export function AppRoutes() {
@@ -18,7 +18,11 @@ export function AppRoutes() {
           <Route path="register" element={<Register />} />
         </Route>
         <Route element={<ProtectedRoute />}>
-          <Route path="upload" element={<Upload />} />
+          {/* key: switching tabs must not keep the other page's form and history state */}
+          <Route path="compress" element={<ImageToolPage key="compress" operation="Compress" />} />
+          <Route path="convert" element={<ImageToolPage key="convert" operation="Convert" />} />
+          {/* Old bookmark from before compression and conversion were split. */}
+          <Route path="upload" element={<Navigate to="/compress" replace />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

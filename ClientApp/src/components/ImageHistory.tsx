@@ -1,32 +1,34 @@
 import { useState } from 'react'
 import { useI18n } from '../i18n/I18nContext'
 import type { TranslationKey } from '../i18n/translations'
-import { isInProgress, type CompressedImage } from '../services/api'
-import { formatBytes, formatDate, formatPercent, savingsRatio } from '../utils/format'
+import { isInProgress, type ImageOperation, type ProcessedImage } from '../services/api'
+import { canPreview, formatBytes, formatDate, formatLabel, formatPercent, savingsRatio } from '../utils/format'
 import { ImageViewer } from './ImageViewer'
 
 export type HistoryStatus = 'loading' | 'ready' | 'error'
 
 interface ImageHistoryProps {
-  images: CompressedImage[]
+  operation: ImageOperation
+  images: ProcessedImage[]
   status: HistoryStatus
   onRetry: () => void
-  onDelete?: (image: CompressedImage) => void
+  onDelete?: (image: ProcessedImage) => void
   /** Error from the last delete attempt. */
   deleteError?: string | null
 }
 
-export function ImageHistory({ images, status, onRetry, onDelete, deleteError }: ImageHistoryProps) {
+export function ImageHistory({ operation, images, status, onRetry, onDelete, deleteError }: ImageHistoryProps) {
   const { t, language } = useI18n()
+  const isConvert = operation === 'Convert'
   // Track by id, not index: a new upload is prepended and would shift indexes.
   const [viewedId, setViewedId] = useState<number | null>(null)
-  // Only finished images can be opened in the viewer.
-  const viewable = images.filter((image) => image.url)
+  // Only finished images the browser can display can be opened in the viewer.
+  const viewable = images.filter((image) => image.url && canPreview(image.resultContentType))
   const viewedIndex = viewedId === null ? -1 : viewable.findIndex((image) => image.id === viewedId)
 
   return (
     <section className="card history-card" aria-labelledby="history-title">
-      <h2 id="history-title">{t('history.title')}</h2>
+      <h2 id="history-title">{t(isConvert ? 'convert.historyTitle' : 'history.title')}</h2>
 
       {status === 'loading' && (
         <p className="muted" role="status">
@@ -49,16 +51,18 @@ export function ImageHistory({ images, status, onRetry, onDelete, deleteError }:
         </div>
       )}
 
-      {status === 'ready' && images.length === 0 && <p className="muted">{t('history.empty')}</p>}
+      {status === 'ready' && images.length === 0 && <p className="muted">{t(isConvert ? 'convert.historyEmpty' : 'history.empty')}</p>}
 
       {images.length > 0 && (
         <ul className="history-list">
           {images.map((image) => {
             const name = image.originalFileName || t('history.untitled')
             const completed = image.status === 'Completed' && image.url
+            // E.g. TIFF: still downloadable, but shown as a format badge instead of a broken thumbnail.
+            const openable = completed && canPreview(image.resultContentType)
             return (
               <li key={image.id} className="history-item">
-                {completed ? (
+                {openable ? (
                   <button
                     type="button"
                     className="history-open"
@@ -68,13 +72,16 @@ export function ImageHistory({ images, status, onRetry, onDelete, deleteError }:
                     <img src={image.url ?? undefined} alt="" className="history-thumb" loading="lazy" />
                   </button>
                 ) : (
-                  <div className="history-thumb history-thumb-placeholder" aria-hidden="true">
-                    {isInProgress(image) ? <span className="spinner spinner-small" /> : '!'}
+                  <div
+                    className={`history-thumb history-thumb-placeholder${completed ? ' history-thumb-format' : ''}`}
+                    aria-hidden="true"
+                  >
+                    {completed ? formatLabel(image.resultContentType) : isInProgress(image) ? <span className="spinner spinner-small" /> : '!'}
                   </div>
                 )}
 
                 <div className="history-info">
-                  {completed ? (
+                  {openable ? (
                     <button
                       type="button"
                       className="history-name"
@@ -100,8 +107,8 @@ export function ImageHistory({ images, status, onRetry, onDelete, deleteError }:
 
                   <span className="history-meta muted">
                     {formatDate(image.createdAt, language)}
-                    {image.quality > 0 && <> · {t('history.quality', { quality: image.quality })}</>}
-                    {image.targetFormat && <> · {image.targetFormat.toUpperCase()}</>}
+                    {image.quality != null && image.quality > 0 && <> · {t('history.quality', { quality: image.quality })}</>}
+                    {!isConvert && image.targetFormat && <> · {image.targetFormat.toUpperCase()}</>}
                     {completed && !image.originalUrl && <> · {t('history.originalUnavailable')}</>}
                   </span>
                 </div>
@@ -145,12 +152,15 @@ export function ImageHistory({ images, status, onRetry, onDelete, deleteError }:
     </section>
   )
 
-  function renderSizes(image: CompressedImage) {
-    const ratio = savingsRatio(image.originalSize, image.compressedSize)
+  function renderSizes(image: ProcessedImage) {
+    const ratio = savingsRatio(image.originalSize, image.resultSize)
+    // Conversions show the format next to each size: "PNG 3.2 MB → WEBP 1.1 MB".
+    const before = isConvert ? `${formatLabel(image.originalContentType)} ` : ''
+    const after = isConvert ? `${formatLabel(image.resultContentType)} ` : ''
     return (
       <span className="history-meta">
-        {image.originalSize > 0 && <>{formatBytes(image.originalSize, language, t)} → </>}
-        {formatBytes(image.compressedSize, language, t)}
+        {image.originalSize > 0 && <>{before}{formatBytes(image.originalSize, language, t)} → </>}
+        {after}{formatBytes(image.resultSize, language, t)}
         {ratio !== null && ratio > 0 && <span className="history-saved"> −{formatPercent(ratio, language)}</span>}
       </span>
     )

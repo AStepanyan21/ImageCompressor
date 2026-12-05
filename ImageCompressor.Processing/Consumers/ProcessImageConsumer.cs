@@ -13,22 +13,22 @@ using Microsoft.Extensions.Options;
 namespace ImageCompressor.Processing.Consumers;
 
 /// <summary>
-/// Downloads the original to a temp file, compresses/converts it to another temp file and uploads the result.
+/// Downloads the original to a temp file, compresses or converts it to another temp file and uploads the result.
 /// Temp files (not memory) are used because uploads can be up to 4 GB.
 /// </summary>
-internal class CompressImageConsumer(
-    ICompressedImageRepository repository,
+internal class ProcessImageConsumer(
+    IProcessedImageRepository repository,
     IStorageService storage,
     IImageCompressionService compressor,
     IOptions<WorkerOptions> options,
-    ILogger<CompressImageConsumer> logger) : IConsumer<CompressImage>
+    ILogger<ProcessImageConsumer> logger) : IConsumer<ProcessImage>
 {
-    public async Task Consume(ConsumeContext<CompressImage> context)
+    public async Task Consume(ConsumeContext<ProcessImage> context)
     {
         var ct = context.CancellationToken;
         var imageId = context.Message.ImageId;
 
-        var image = await repository.FindCompressedImage(imageId, ct);
+        var image = await repository.FindProcessedImage(imageId, ct);
         if (image is null)
         {
             logger.LogInformation("Image {ImageId} was deleted before processing", imageId);
@@ -70,7 +70,9 @@ internal class CompressImageConsumer(
         CompressionResult result;
         try
         {
-            result = await compressor.CompressAsync(input, output, new CompressionOptions(image.Quality, ParseTarget(image)), ct);
+            // No quality means a lossless conversion: encode at max quality (no palette reduction, lossless WebP).
+            var options = new CompressionOptions(image.Quality ?? CompressionQuality.Max, ParseTarget(image));
+            result = await compressor.CompressAsync(input, output, options, ct);
         }
         catch (BaseExceptions ex)
         {
@@ -79,15 +81,16 @@ internal class CompressImageConsumer(
             return;
         }
 
-        var storageKey = $"compressed/{image.UserId}/{Guid.NewGuid():N}{result.FileExtension}";
+        var folder = image.Operation == ImageOperation.Convert ? "converted" : "compressed";
+        var storageKey = $"{folder}/{image.UserId}/{Guid.NewGuid():N}{result.FileExtension}";
         output.Position = 0;
         await storage.UploadAsync(storageKey, output, result.ContentType, ct);
 
         var completed = await repository.MarkCompleted(imageId, new CompletedImageData
         {
-            StorageKey = storageKey,
-            ContentType = result.ContentType,
-            CompressedSize = result.CompressedSize
+            ResultStorageKey = storageKey,
+            ResultContentType = result.ContentType,
+            ResultSize = result.CompressedSize
         }, ct);
 
         if (!completed)
@@ -99,23 +102,23 @@ internal class CompressImageConsumer(
         }
 
         logger.LogInformation(
-            "Image {ImageId} compressed: {OriginalSize} -> {CompressedSize} bytes ({ContentType})",
-            imageId, result.OriginalSize, result.CompressedSize, result.ContentType);
+            "Image {ImageId} processed ({Operation}): {OriginalSize} -> {ResultSize} bytes ({ContentType})",
+            imageId, image.Operation, result.OriginalSize, result.CompressedSize, result.ContentType);
         await PublishStatus(context, image, ImageProcessingStatus.Completed);
     }
 
-    private static OutputFormat? ParseTarget(CompressedImage image) =>
+    private static OutputFormat? ParseTarget(ProcessedImage image) =>
         OutputFormats.TryParse(image.TargetFormat, out var format) ? format : null;
 
-    private async Task Fail(ConsumeContext context, CompressedImage image, string message)
+    private async Task Fail(ConsumeContext context, ProcessedImage image, string message)
     {
-        logger.LogWarning("Image {ImageId} failed: {Error}", image.CompressedImageId, message);
-        if (await repository.MarkFailed(image.CompressedImageId, message, context.CancellationToken))
+        logger.LogWarning("Image {ImageId} failed: {Error}", image.ProcessedImageId, message);
+        if (await repository.MarkFailed(image.ProcessedImageId, message, context.CancellationToken))
             await PublishStatus(context, image, ImageProcessingStatus.Failed);
     }
 
-    private static Task PublishStatus(ConsumeContext context, CompressedImage image, ImageProcessingStatus status) =>
-        context.Publish(new ImageStatusChanged(image.CompressedImageId, image.UserId, status.ToString()));
+    private static Task PublishStatus(ConsumeContext context, ProcessedImage image, ImageProcessingStatus status) =>
+        context.Publish(new ImageStatusChanged(image.ProcessedImageId, image.UserId, status.ToString()));
 
     private static FileStream CreateTempFile(string directory) => new(
         Path.Combine(directory, $"imgc-{Guid.NewGuid():N}.tmp"),

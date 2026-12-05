@@ -12,13 +12,13 @@ namespace ImageCompressor.Consumers;
 /// per-instance queue, so every API instance gets every event and notifies its own connections.
 /// </summary>
 public class ImageStatusChangedConsumer(
-    ICompressedImageRepository repository,
+    IProcessedImageRepository repository,
     IHubContext<ImageHub> hubContext) : IConsumer<ImageStatusChanged>
 {
     public async Task Consume(ConsumeContext<ImageStatusChanged> context)
     {
         var message = context.Message;
-        var image = await repository.FindCompressedImage(message.ImageId, context.CancellationToken);
+        var image = await repository.FindProcessedImage(message.ImageId, context.CancellationToken);
         if (image is null)
             return; // Deleted meanwhile.
 

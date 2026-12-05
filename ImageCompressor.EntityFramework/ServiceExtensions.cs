@@ -10,7 +10,7 @@ public static class ServiceExtensions
     {
         services.AddDbContext<ApplicationContext>(options => options.UseNpgsql(connectionString));
 
-        services.AddScoped<ICompressedImageRepository, CompressedImageRepository>();
+        services.AddScoped<IProcessedImageRepository, ProcessedImageRepository>();
         services.AddScoped<IUserRepository, UserRepository>();
 
         return services;

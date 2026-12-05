@@ -59,16 +59,16 @@ describe('AuthService', () => {
 })
 
 describe('ImageService', () => {
-  it('upload sends the file and quality as multipart form data', async () => {
+  it('compress sends the file and quality as multipart form data', async () => {
     const image = makeImage()
     const fetchMock = mockFetch(jsonResponse(image))
     const file = new File(['content'], 'photo.jpg', { type: 'image/jpeg' })
 
-    const result = await ImageService.upload(file, 40)
+    const result = await ImageService.compress(file, 40)
 
     expect(result).toEqual(image)
     const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe('/api/image/upload')
+    expect(url).toBe('/api/image/compress')
     const body = init?.body as FormData
     expect(body.get('file')).toBeInstanceOf(File)
     expect((body.get('file') as File).name).toBe('photo.jpg')
@@ -76,13 +76,32 @@ describe('ImageService', () => {
     expect(body.has('format')).toBe(false)
   })
 
-  it('upload sends the target format when one is chosen', async () => {
-    const fetchMock = mockFetch(jsonResponse(makeImage({ status: 'Pending' })))
+  it('convert sends the target format and quality', async () => {
+    const fetchMock = mockFetch(jsonResponse(makeImage({ operation: 'Convert', status: 'Pending' })))
 
-    await ImageService.upload(new File(['x'], 'photo.heic'), 75, 'webp')
+    await ImageService.convert(new File(['x'], 'photo.heic'), 'webp', 85)
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/image/convert')
+    const body = init?.body as FormData
+    expect(body.get('format')).toBe('webp')
+    expect(body.get('quality')).toBe('85')
+  })
+
+  it('convert omits quality for lossless formats', async () => {
+    const fetchMock = mockFetch(jsonResponse(makeImage({ operation: 'Convert', status: 'Pending' })))
+
+    await ImageService.convert(new File(['x'], 'photo.jpg'), 'png')
 
     const body = fetchMock.mock.calls[0][1]?.body as FormData
-    expect(body.get('format')).toBe('webp')
+    expect(body.get('format')).toBe('png')
+    expect(body.has('quality')).toBe(false)
+  })
+
+  it('list filters by operation', async () => {
+    const fetchMock = mockFetch(jsonResponse([]))
+    await ImageService.list('Convert')
+    expect(fetchMock).toHaveBeenCalledWith('/api/image?operation=convert', { credentials: 'same-origin' })
   })
 
   it('get loads a single image', async () => {
@@ -97,7 +116,7 @@ describe('ImageService', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/image/5', { credentials: 'same-origin', method: 'DELETE' })
   })
 
-  it('list returns compressed images', async () => {
+  it('list returns processed images', async () => {
     mockFetch(jsonResponse([makeImage({ id: 2 }), makeImage({ id: 1 })]))
     const images = await ImageService.list()
     expect(images.map((i) => i.id)).toEqual([2, 1])

@@ -15,21 +15,21 @@ using SixLabors.ImageSharp.PixelFormats;
 
 namespace ImageCompressor.Tests.Processing;
 
-public class CompressImageConsumerTests
+public class ProcessImageConsumerTests
 {
     private const uint ImageId = 42;
     private const uint UserId = 7;
     private const string OriginalKey = "originals/7/abc.png";
 
-    private readonly Mock<ICompressedImageRepository> _repository = new();
+    private readonly Mock<IProcessedImageRepository> _repository = new();
     private readonly Mock<IStorageService> _storage = new();
-    private readonly Mock<ConsumeContext<CompressImage>> _context = new();
+    private readonly Mock<ConsumeContext<ProcessImage>> _context = new();
     private readonly List<ImageStatusChanged> _published = [];
     private readonly List<(string Key, byte[] Data, string ContentType)> _uploaded = [];
 
-    public CompressImageConsumerTests()
+    public ProcessImageConsumerTests()
     {
-        _context.SetupGet(c => c.Message).Returns(new CompressImage(ImageId));
+        _context.SetupGet(c => c.Message).Returns(new ProcessImage(ImageId));
         _context.SetupGet(c => c.CancellationToken).Returns(CancellationToken.None);
         _context
             .Setup(c => c.Publish(It.IsAny<ImageStatusChanged>(), It.IsAny<CancellationToken>()))
@@ -51,22 +51,27 @@ public class CompressImageConsumerTests
         _repository.Setup(r => r.MarkFailed(ImageId, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
     }
 
-    private CompressImageConsumer CreateConsumer() => new(
+    private ProcessImageConsumer CreateConsumer() => new(
         _repository.Object,
         _storage.Object,
         new ImageCompressionService(),
         Microsoft.Extensions.Options.Options.Create(new WorkerOptions()),
-        NullLogger<CompressImageConsumer>.Instance);
+        NullLogger<ProcessImageConsumer>.Instance);
 
-    private void SetupImage(string? targetFormat = null, string? originalKey = OriginalKey)
+    private void SetupImage(
+        ImageOperation operation = ImageOperation.Compress,
+        string? targetFormat = null,
+        int? quality = 50,
+        string? originalKey = OriginalKey)
     {
-        _repository.Setup(r => r.FindCompressedImage(ImageId, It.IsAny<CancellationToken>())).ReturnsAsync(new CompressedImage
+        _repository.Setup(r => r.FindProcessedImage(ImageId, It.IsAny<CancellationToken>())).ReturnsAsync(new ProcessedImage
         {
-            CompressedImageId = ImageId,
+            ProcessedImageId = ImageId,
             UserId = UserId,
             OriginalStorageKey = originalKey,
+            Operation = operation,
             OriginalFileName = "cat.png",
-            Quality = 50,
+            Quality = quality,
             TargetFormat = targetFormat,
             Status = ImageProcessingStatus.Pending
         });
@@ -109,7 +114,7 @@ public class CompressImageConsumerTests
         Assert.EndsWith(".png", upload.Key);
         Assert.Equal("image/png", upload.ContentType);
         _repository.Verify(r => r.MarkCompleted(ImageId, It.Is<CompletedImageData>(d =>
-            d.StorageKey == upload.Key && d.ContentType == "image/png" && d.CompressedSize == upload.Data.Length),
+            d.ResultStorageKey == upload.Key && d.ResultContentType == "image/png" && d.ResultSize == upload.Data.Length),
             It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(["Processing", "Completed"], PublishedStatuses());
         Assert.All(_published, p => Assert.Equal(UserId, p.UserId));
@@ -118,12 +123,13 @@ public class CompressImageConsumerTests
     [Fact]
     public async Task Consume_ConvertsToTargetFormat()
     {
-        SetupImage(targetFormat: "webp");
+        SetupImage(ImageOperation.Convert, targetFormat: "webp", quality: 90);
         SetupOriginal(NoisyPng());
 
         await CreateConsumer().Consume(_context.Object);
 
         var upload = Assert.Single(_uploaded);
+        Assert.StartsWith($"converted/{UserId}/", upload.Key);
         Assert.EndsWith(".webp", upload.Key);
         Assert.Equal("image/webp", upload.ContentType);
     }
@@ -155,7 +161,7 @@ public class CompressImageConsumerTests
     [Fact]
     public async Task Consume_DeletedImage_DoesNothing()
     {
-        _repository.Setup(r => r.FindCompressedImage(ImageId, It.IsAny<CancellationToken>())).ReturnsAsync((CompressedImage?)null);
+        _repository.Setup(r => r.FindProcessedImage(ImageId, It.IsAny<CancellationToken>())).ReturnsAsync((ProcessedImage?)null);
 
         await CreateConsumer().Consume(_context.Object);
 

@@ -23,39 +23,60 @@ export interface CurrentUser {
 
 export type ImageStatus = 'Pending' | 'Processing' | 'Completed' | 'Failed'
 
-/** Output formats accepted by the API (`format` field of the upload). */
+/** Compression keeps the format and trades quality for size; conversion changes the format. */
+export type ImageOperation = 'Compress' | 'Convert'
+
+/** Output formats accepted by the conversion endpoint (`format` field). */
 export const OUTPUT_FORMATS = ['jpeg', 'png', 'webp', 'avif', 'gif', 'bmp', 'tiff'] as const
 export type OutputFormat = (typeof OUTPUT_FORMATS)[number]
+
+/** Formats with a quality setting; the others are converted losslessly. */
+export const LOSSY_FORMATS: readonly OutputFormat[] = ['jpeg', 'webp', 'avif']
+export const isLossyFormat = (format: OutputFormat) => LOSSY_FORMATS.includes(format)
+
+/** MIME type the API reports for each output format. */
+export const FORMAT_MIME_TYPES: Record<OutputFormat, string> = {
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  tiff: 'image/tiff',
+}
 
 /** Upload limit enforced by the API (4 GiB). */
 export const MAX_FILE_SIZE = 4 * 1024 ** 3
 
-export interface CompressedImage {
+/** One compression or conversion: the original ("before") and its result ("after"). */
+export interface ProcessedImage {
   id: number
+  operation: ImageOperation
   originalFileName: string
   status: ImageStatus
   /** Why processing failed (only for "Failed"). */
   errorMessage?: string | null
-  /** MIME type of the compressed image; empty until completed. */
-  contentType: string
+  /** MIME type of the result; empty until completed. */
+  resultContentType: string
   originalContentType?: string | null
   originalSize: number
-  compressedSize: number
-  quality: number
-  /** Requested output format; null keeps the source format. */
+  resultSize: number
+  /** Encoder quality; null for conversions to lossless formats. */
+  quality: number | null
+  /** Output format of a conversion; null for compression. */
   targetFormat?: string | null
   createdAt: string
   processedAt?: string | null
-  /** Relative URL to view the compressed image; null until completed. */
+  /** Relative URL to view the result; null until completed. */
   url: string | null
-  /** Relative URL that downloads the compressed image; null until completed. */
+  /** Relative URL that downloads the result; null until completed. */
   downloadUrl: string | null
   /** Relative URL to view the original; null for images uploaded before originals were kept. */
   originalUrl: string | null
   originalDownloadUrl: string | null
 }
 
-export const isInProgress = (image: CompressedImage) => image.status === 'Pending' || image.status === 'Processing'
+export const isInProgress = (image: ProcessedImage) => image.status === 'Pending' || image.status === 'Processing'
 
 // Always same-origin: Vite proxies /api in dev, ASP.NET Core serves the SPA in production.
 // This keeps the HttpOnly, SameSite=Strict auth cookie working without CORS.
@@ -110,20 +131,29 @@ export const AuthService = {
 }
 
 export const ImageService = {
-  /** Uploads the original and queues it for compression; the result is in "Pending" state. */
-  upload(file: File, quality: number, format: OutputFormat | null = null): Promise<CompressedImage> {
+  /** Uploads the original and queues its compression in the same format; the result is in "Pending" state. */
+  compress(file: File, quality: number): Promise<ProcessedImage> {
     const formData = new FormData()
     formData.append('file', file)
     formData.append('quality', String(quality))
-    if (format) formData.append('format', format)
-    return request('/api/image/upload', { method: 'POST', body: formData })
+    return request('/api/image/compress', { method: 'POST', body: formData })
   },
 
-  list(): Promise<CompressedImage[]> {
-    return request('/api/image')
+  /** Uploads the original and queues its conversion; quality only matters for lossy formats. */
+  convert(file: File, format: OutputFormat, quality: number | null = null): Promise<ProcessedImage> {
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('format', format)
+    if (quality !== null) formData.append('quality', String(quality))
+    return request('/api/image/convert', { method: 'POST', body: formData })
   },
 
-  get(id: number): Promise<CompressedImage> {
+  /** History of one operation (or all of them), newest first. */
+  list(operation?: ImageOperation): Promise<ProcessedImage[]> {
+    return request(operation ? `/api/image?operation=${operation.toLowerCase()}` : '/api/image')
+  },
+
+  get(id: number): Promise<ProcessedImage> {
     return request(`/api/image/${id}`)
   },
 

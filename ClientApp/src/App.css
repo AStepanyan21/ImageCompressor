@@ -81,8 +81,8 @@
   .header-nav {
     gap: 10px;
   }
-  .header-user,
-  .header-nav .nav-compress {
+  /* The tool tabs stay visible: they are the only way to switch between compression and conversion. */
+  .header-user {
     display: none;
   }
   .layout-main {
@@ -155,6 +155,10 @@
 .hint {
   font-size: 13px;
   color: var(--text);
+}
+
+.hint-warning {
+  color: var(--danger);
 }
 
 .error-message {
@@ -373,9 +377,16 @@
 
 .upload-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   align-items: start;
+}
+
+/* Wide screens: the form on the left, the result next to it (the result column gets the remaining width). */
+@media (min-width: 900px) {
+  .upload-grid:has(.result-card) {
+    grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
+  }
 }
 
 .upload-form {
@@ -499,10 +510,7 @@
   flex-wrap: wrap;
 }
 
-.result-card {
-  /* Full row width: the comparison needs space to see the difference. */
-  grid-column: 1 / -1;
-}
+
 
 .image-compare {
   position: relative;
@@ -965,6 +973,12 @@
   justify-content: center;
   color: var(--danger);
   font-weight: 700;
+}
+
+.history-thumb-format {
+  color: var(--text);
+  font-size: 11px;
+  letter-spacing: 0.04em;
 }
 
 .history-name-static {
