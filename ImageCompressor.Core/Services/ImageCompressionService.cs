@@ -1,29 +1,20 @@
 using ImageCompressor.Exceptions;
 using ImageMagick;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats;
-using SixLabors.ImageSharp.Formats.Bmp;
-using SixLabors.ImageSharp.Formats.Gif;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Formats.Tiff;
-using SixLabors.ImageSharp.Formats.Tiff.Constants;
-using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.Processing;
-using SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 namespace ImageCompressor.Core.Services;
 
 /// <summary>
-/// ImageSharp handles all formats it can read and write; HEIC/HEIF input and AVIF (input or output) go through
-/// <see cref="MagickCodec"/>.
+/// Decodes and encodes every format with ImageMagick (Magick.NET, Apache 2.0). The input format always comes from
+/// <see cref="ImageFormatDetector"/> and is passed to ImageMagick explicitly.
 /// </summary>
 internal class ImageCompressionService : IImageCompressionService
 {
+    private const string NotSupportedMessage = "File is not a supported image";
+
     public async Task<ImageFileInfo> IdentifyAsync(Stream input, CancellationToken ct = default)
     {
-        var source = await DetectAsync(input, ct);
-        return source.Info;
+        var (info, _) = await DetectAsync(input, ct);
+        return info;
     }
 
     public async Task<CompressionResult> CompressAsync(
@@ -39,26 +30,17 @@ internal class ImageCompressionService : IImageCompressionService
         if (!output.CanSeek || !output.CanWrite)
             throw new ArgumentException("Output stream must be seekable and writable", nameof(output));
 
-        var source = await DetectAsync(input, ct);
+        var (info, source) = await DetectAsync(input, ct);
 
-        // HEIC cannot be written, so it is converted to JPEG unless another format is requested.
-        var target = options.TargetFormat
-                     ?? (source.MagickFormat == MagickFormat.Heic ? OutputFormat.Jpeg : null);
-        var keepsFormat = target is null || target.Value.MimeType() == source.Info.ContentType;
+        // HEIC cannot be written, so it becomes JPEG unless another format is requested.
+        var target = options.TargetFormat ?? source.OutputFormat ?? OutputFormat.Jpeg;
+        var keepsFormat = target.MimeType() == info.ContentType;
 
         output.SetLength(0);
-        CompressionResult result;
-        if (source.MagickFormat is { } magickFormat || target == OutputFormat.Avif)
+        using (var frames = await ReadAsync(input, source, keepAllFrames: target.SupportsAnimation(), ct))
         {
-            result = await MagickCodec.CompressAsync(
-                input, output,
-                source.MagickFormat ?? MagickFormat.Unknown,
-                target ?? OutputFormat.Avif,
-                quality, ct);
-        }
-        else
-        {
-            result = await CompressWithImageSharpAsync(input, output, keepsFormat ? null : target, quality, ct);
+            Prepare(frames, target, quality);
+            await WriteAsync(frames, output, target, ct);
         }
 
         // Re-encoding an already well-optimized file can make it bigger; never return a worse result
@@ -68,166 +50,177 @@ internal class ImageCompressionService : IImageCompressionService
             output.SetLength(0);
             input.Position = 0;
             await input.CopyToAsync(output, ct);
-            result = result with { ContentType = source.Info.ContentType, FileExtension = source.Info.FileExtension };
         }
 
         await output.FlushAsync(ct);
-        return result with { OriginalSize = input.Length, CompressedSize = output.Length };
+        return new CompressionResult(target.MimeType(), target.FileExtension(), input.Length, output.Length);
     }
 
-    private sealed record SourceImage(ImageFileInfo Info, MagickFormat? MagickFormat);
+    /// <summary>Maps quality 1..100 to a palette size of 16..256 colors.</summary>
+    internal static int PaletteSize(int quality) => Math.Clamp((int)Math.Round(256 * quality / 100.0), 16, 256);
 
-    private static async Task<SourceImage> DetectAsync(Stream input, CancellationToken ct)
+    private static async Task<(ImageFileInfo Info, DetectedFormat Format)> DetectAsync(Stream input, CancellationToken ct)
     {
         if (!input.CanSeek)
             throw new ArgumentException("Input stream must be seekable", nameof(input));
         if (input.Length == 0)
             throw new BaseExceptions("File is empty", 400);
 
-        SourceImage source;
-        if (await MagickCodec.SniffAsync(input, ct) is { } magickFormat)
+        var format = await ImageFormatDetector.DetectAsync(input, ct)
+                     ?? throw new BaseExceptions(NotSupportedMessage, 400);
+
+        uint width, height;
+        try
         {
-            source = new SourceImage(MagickCodec.Identify(input, magickFormat), magickFormat);
+            // Reads the header only (no pixel data), so oversized images are rejected cheaply.
+            var info = new MagickImageInfo(input, new MagickReadSettings { Format = format.MagickFormat });
+            (width, height) = (info.Width, info.Height);
         }
-        else
+        catch (MagickException)
+        {
+            throw new BaseExceptions(NotSupportedMessage, 400);
+        }
+        finally
         {
             input.Position = 0;
-            try
-            {
-                var info = await Image.IdentifyAsync(input, ct);
-                var format = info.Metadata.DecodedImageFormat
-                             ?? throw new BaseExceptions("Unable to detect image format", 400);
-                source = new SourceImage(
-                    new ImageFileInfo(format.DefaultMimeType, "." + format.FileExtensions.First(), info.Width, info.Height),
-                    null);
-            }
-            catch (Exception ex) when (ex is ImageFormatException or NotSupportedException)
-            {
-                throw new BaseExceptions("File is not a supported image", 400);
-            }
-            finally
-            {
-                input.Position = 0;
-            }
         }
 
-        if ((long)source.Info.Width * source.Info.Height > ImageLimits.MaxPixels)
+        if ((long)width * height > ImageLimits.MaxPixels)
             throw new BaseExceptions(
                 $"Image is too large: maximum is {ImageLimits.MaxPixels / 1_000_000} megapixels", 400);
 
-        return source;
+        return (new ImageFileInfo(format.ContentType, format.FileExtension, (int)width, (int)height), format);
     }
 
-    private static async Task<CompressionResult> CompressWithImageSharpAsync(
+    private static async Task<MagickImageCollection> ReadAsync(
         Stream input,
-        Stream output,
-        OutputFormat? convertTo,
-        int quality,
+        DetectedFormat source,
+        bool keepAllFrames,
         CancellationToken ct)
     {
-        input.Position = 0;
-        using var image = await LoadImageAsync(input, ct);
-
-        var format = image.Metadata.DecodedImageFormat
-                     ?? throw new BaseExceptions("Unable to detect image format", 400);
-
-        // Bake EXIF orientation into pixels before dropping metadata, otherwise photos can end up rotated.
-        image.Mutate(x => x.AutoOrient());
-        StripMetadata(image);
-
-        string contentType = format.DefaultMimeType;
-        string extension = "." + format.FileExtensions.First();
-        if (convertTo is { } target)
+        var settings = new MagickReadSettings { Format = source.MagickFormat };
+        if (!keepAllFrames)
         {
-            PrepareForConversion(image, target);
-            format = ToImageSharp(target);
-            contentType = target.MimeType();
-            extension = target.FileExtension();
+            // Still formats keep only the first frame (of an animation or a multi-page TIFF): don't decode the rest.
+            settings.FrameIndex = 0;
+            settings.FrameCount = 1;
         }
 
-        await image.SaveAsync(output, CreateEncoder(image, format, quality), ct);
-        return new CompressionResult(contentType, extension, input.Length, output.Length);
+        input.Position = 0;
+        var frames = new MagickImageCollection();
+        try
+        {
+            await frames.ReadAsync(input, settings, ct);
+        }
+        catch (MagickException)
+        {
+            frames.Dispose();
+            throw new BaseExceptions(NotSupportedMessage, 400);
+        }
+
+        if (frames.Count == 0)
+        {
+            frames.Dispose();
+            throw new BaseExceptions(NotSupportedMessage, 400);
+        }
+
+        // Animation frames may only store the changed area; expand them to full frames before editing.
+        if (frames.Count > 1)
+            frames.Coalesce();
+
+        return frames;
     }
 
-    private static async Task<Image> LoadImageAsync(Stream stream, CancellationToken ct)
+    private static void Prepare(MagickImageCollection frames, OutputFormat target, int quality)
+    {
+        foreach (var frame in frames)
+        {
+            // Bake EXIF orientation into pixels before dropping metadata, otherwise photos end up rotated.
+            frame.AutoOrient();
+            StripMetadata(frame);
+
+            if (!target.SupportsTransparency() && frame.HasAlpha)
+            {
+                frame.BackgroundColor = MagickColors.White;
+                frame.Alpha(AlphaAction.Remove);
+            }
+
+            ConfigureEncoder(frame, target, quality);
+        }
+
+        // PNG is lossless: below max quality reduce it to an optimized palette (like pngquant).
+        // GIF is always a palette, the quality only chooses its size.
+        if ((target == OutputFormat.Png && quality < CompressionQuality.Max) || target == OutputFormat.Gif)
+        {
+            var settings = new QuantizeSettings { Colors = (uint)PaletteSize(quality) };
+            if (frames.Count == 1)
+                frames[0].Quantize(settings);
+            else
+                frames.Quantize(settings);
+        }
+
+        // Store only what changes between GIF frames.
+        if (target == OutputFormat.Gif && frames.Count > 1)
+            frames.Optimize();
+    }
+
+    private static void ConfigureEncoder(IMagickImage<byte> image, OutputFormat target, int quality)
+    {
+        image.Format = target.ToMagick();
+        switch (target)
+        {
+            case OutputFormat.Jpeg:
+            case OutputFormat.Avif:
+                image.Quality = (uint)quality;
+                break;
+
+            case OutputFormat.Webp:
+                image.Quality = (uint)quality;
+                if (quality == CompressionQuality.Max)
+                    image.Settings.SetDefine(MagickFormat.WebP, "lossless", true);
+                break;
+
+            case OutputFormat.Png:
+                // For PNG "quality" means zlib level and filter in ImageMagick; always use the strongest level.
+                image.Settings.SetDefine(MagickFormat.Png, "compression-level", "9");
+                // Without this ImageMagick adds creation/modification time chunks.
+                image.Settings.SetDefine(MagickFormat.Png, "exclude-chunks", "date,time");
+                break;
+
+            case OutputFormat.Tiff:
+                image.Settings.Compression = CompressionMethod.Zip;
+                break;
+
+            // GIF is quantized separately, BMP has no options.
+        }
+    }
+
+    private static async Task WriteAsync(
+        MagickImageCollection frames,
+        Stream output,
+        OutputFormat target,
+        CancellationToken ct)
     {
         try
         {
-            return await Image.LoadAsync(stream, ct);
+            if (frames.Count == 1)
+                await frames[0].WriteAsync(output, ct);
+            else
+                await frames.WriteAsync(output, target.ToMagick(), ct);
         }
-        catch (Exception ex) when (ex is ImageFormatException or NotSupportedException)
+        catch (MagickException)
         {
-            throw new BaseExceptions("File is not a supported image", 400);
+            // E.g. the image does not fit the target format's limits (WebP is at most 16383 px per side).
+            throw new BaseExceptions($"The image cannot be saved as {target.ToName().ToUpperInvariant()}", 400);
         }
     }
 
-    private static void PrepareForConversion(Image image, OutputFormat target)
-    {
-        if (!target.SupportsAnimation())
-        {
-            // Only the first frame of an animation is kept for still-image formats.
-            while (image.Frames.Count > 1)
-                image.Frames.RemoveFrame(image.Frames.Count - 1);
-        }
-
-        if (!target.SupportsTransparency())
-            image.Mutate(x => x.BackgroundColor(Color.White));
-    }
-
-    private static IImageFormat ToImageSharp(OutputFormat format) => format switch
-    {
-        OutputFormat.Jpeg => JpegFormat.Instance,
-        OutputFormat.Png => PngFormat.Instance,
-        OutputFormat.Webp => WebpFormat.Instance,
-        OutputFormat.Gif => GifFormat.Instance,
-        OutputFormat.Bmp => BmpFormat.Instance,
-        OutputFormat.Tiff => TiffFormat.Instance,
-        _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Not supported by ImageSharp")
-    };
-
-    private static ImageEncoder CreateEncoder(Image image, IImageFormat format, int quality) => format switch
-    {
-        JpegFormat => new JpegEncoder { Quality = quality },
-
-        // PNG is lossless: below max quality reduce it to an optimized palette (like pngquant).
-        PngFormat when quality < CompressionQuality.Max => new PngEncoder
-        {
-            ColorType = PngColorType.Palette,
-            BitDepth = PngBitDepth.Bit8,
-            CompressionLevel = PngCompressionLevel.BestCompression,
-            Quantizer = CreateQuantizer(quality)
-        },
-        PngFormat => new PngEncoder { CompressionLevel = PngCompressionLevel.BestCompression },
-
-        WebpFormat => new WebpEncoder
-        {
-            Quality = quality,
-            FileFormat = quality < CompressionQuality.Max ? WebpFileFormatType.Lossy : WebpFileFormatType.Lossless
-        },
-
-        GifFormat => new GifEncoder { Quantizer = CreateQuantizer(quality) },
-
-        TiffFormat => new TiffEncoder { Compression = TiffCompression.Deflate },
-
-        // BMP, TGA, etc.: re-encode with the default encoder of the same format.
-        _ => (ImageEncoder)image.Configuration.ImageFormatsManager.GetEncoder(format)
-    };
-
-    private static IQuantizer CreateQuantizer(int quality) =>
-        new WuQuantizer(new QuantizerOptions { MaxColors = MagickCodec.PaletteSize(quality) });
-
-    private static void StripMetadata(Image image)
+    private static void StripMetadata(IMagickImage<byte> image)
     {
         // ICC profile is kept on purpose: removing it changes colors of wide-gamut photos.
-        image.Metadata.ExifProfile = null;
-        image.Metadata.IptcProfile = null;
-        image.Metadata.XmpProfile = null;
-
-        foreach (var frame in image.Frames)
-        {
-            frame.Metadata.ExifProfile = null;
-            frame.Metadata.IptcProfile = null;
-            frame.Metadata.XmpProfile = null;
-        }
+        var colorProfile = image.GetColorProfile();
+        image.Strip();
+        if (colorProfile is not null)
+            image.SetProfile(colorProfile);
     }
 }

@@ -10,7 +10,7 @@ The solution is split into several projects:
 
 - `ImageCompressor/` - main ASP.NET Core API host, controllers, SignalR hub (`Hubs/`), status-event consumer (`Consumers/`), configuration, Docker files.
 - `ImageCompressor.Authorization/` - JWT cookie authentication, Redis-backed user sessions, auth services.
-- `ImageCompressor.Core/` - image compression/conversion service: SixLabors ImageSharp, plus Magick.NET for HEIC/HEIF/AVIF.
+- `ImageCompressor.Core/` - image compression/conversion service on Magick.NET (Apache 2.0) for every format.
 - `ImageCompressor.Messaging/` - MassTransit over RabbitMQ (`AddMessaging`), message contracts (`ProcessImage`, `ImageStatusChanged`), queue names.
 - `ImageCompressor.Processing/` - image processing consumers (`ProcessImageConsumer`, `ProcessImageFaultConsumer`), hosted by the API or the worker.
 - `ImageCompressor.Worker/` - thin standalone host for the image processing consumers.
@@ -137,10 +137,11 @@ Notes:
 Current behavior:
 
 - Quality is `1..100`, default `75` (`CompressionQuality`). Optional `OutputFormat` target: Jpeg, Png, Webp, Gif, Bmp, Tiff, Avif (`OutputFormats.TryParse` accepts `jpg`/`tif` too).
-- ImageSharp handles everything it can; `MagickCodec` handles HEIC/HEIF input and AVIF input/output. Magick is only used for files whose ISO-BMFF `ftyp` brand was sniffed, with the format set explicitly (never auto-detection: avoids ImageMagick parsing SVG/MVG/PS etc.).
+- Everything is decoded and encoded by Magick.NET. `ImageFormatDetector` recognizes the input by its signature (JPEG, PNG, GIF, WebP, TIFF, BMP, and ISO-BMFF `ftyp` brands for HEIC/HEIF/AVIF) and the format is always passed to ImageMagick explicitly. Anything else is rejected with 400 before ImageMagick sees it: never let ImageMagick auto-detect (it would parse SVG/MVG/PostScript etc.).
+- Do not add SixLabors ImageSharp back: version 4 needs a paid license for Release builds.
 - HEIC without a target becomes JPEG (HEIC cannot be written).
-- JPEG/WebP/AVIF use quality directly; PNG/GIF below 100 are quantized to a palette (16-256 colors); TIFF uses Deflate; others use the default encoder.
-- Converting to JPEG/BMP flattens transparency onto white; non-GIF/WebP targets keep only the first animation frame.
+- JPEG/WebP/AVIF use quality directly (WebP 100 = lossless); PNG below 100 and GIF are quantized to a palette (16-256 colors), PNG always uses zlib level 9; TIFF uses Deflate (Zip); BMP has no options.
+- Converting to JPEG/BMP flattens transparency onto white; GIF/WebP targets keep all animation frames (coalesced, GIF re-optimized), other targets decode and keep only the first frame.
 - EXIF orientation is applied to pixels, then EXIF/IPTC/XMP are stripped (ICC profile is kept).
 - When the format is kept, the result is never larger than the original (original bytes are returned). Conversions always produce the target format.
 - Compression passes no target format. Conversion passes the target and its quality (`CompressionQuality.ConversionDefault` = 90 for lossy formats, `OutputFormats.IsLossy`); lossless targets are stored with `Quality = null` and encoded at quality 100, which means no palette reduction and lossless WebP.
@@ -215,7 +216,7 @@ dotnet test ImageCompressor.sln
 
 For frontend changes run `npm test`, `npm run lint` and `npm run build` in `ClientApp/`.
 
-CI: `.github/workflows/ci.yml` runs on every pull request into `main` (and on pushes to `main`). The `Backend` job restores, builds (Debug: ImageSharp 4 fails Release builds without a Six Labors license) and runs `dotnet test`; the `Frontend` job runs `npm ci`, `npm run lint`, `npm test` and `npm run build` with Node 22. Both checks must be green before merging (make them required in the branch protection rule for `main`). Keep these commands in sync with the workflow when changing them.
+CI: `.github/workflows/ci.yml` runs on every pull request into `main` (and on pushes to `main`). The `Backend` job restores, builds (Release) and runs `dotnet test`; the `Frontend` job runs `npm ci`, `npm run lint`, `npm test` and `npm run build` with Node 22. Both checks must be green before merging (make them required in the branch protection rule for `main`). Keep these commands in sync with the workflow when changing them.
 
 For endpoint-level changes, also verify manually through Swagger or HTTP requests after starting dependencies and the API.
 

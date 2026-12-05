@@ -33,14 +33,12 @@ jobs:
       - name: Restore
         run: dotnet restore ImageCompressor.sln
 
-      # Debug on purpose: ImageSharp 4 fails Release builds without a Six Labors license
-      # (in Debug the missing license is only a warning).
       - name: Build
-        run: dotnet build ImageCompressor.sln --no-restore
+        run: dotnet build ImageCompressor.sln --configuration Release --no-restore
 
       - name: Test
         run: >
-          dotnet test ImageCompressor.sln --no-build
+          dotnet test ImageCompressor.sln --configuration Release --no-build
           --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
 
       - name: Upload test results

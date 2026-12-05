@@ -47,6 +47,18 @@ public static class OutputFormats
         _ => throw new ArgumentOutOfRangeException(nameof(format), format, null)
     };
 
+    internal static ImageMagick.MagickFormat ToMagick(this OutputFormat format) => format switch
+    {
+        OutputFormat.Jpeg => ImageMagick.MagickFormat.Jpeg,
+        OutputFormat.Png => ImageMagick.MagickFormat.Png,
+        OutputFormat.Webp => ImageMagick.MagickFormat.WebP,
+        OutputFormat.Gif => ImageMagick.MagickFormat.Gif,
+        OutputFormat.Bmp => ImageMagick.MagickFormat.Bmp,
+        OutputFormat.Tiff => ImageMagick.MagickFormat.Tiff,
+        OutputFormat.Avif => ImageMagick.MagickFormat.Avif,
+        _ => throw new ArgumentOutOfRangeException(nameof(format), format, null)
+    };
+
     public static string FileExtension(this OutputFormat format) => format switch
     {
         OutputFormat.Jpeg => ".jpg",

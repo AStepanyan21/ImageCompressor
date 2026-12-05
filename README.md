@@ -66,7 +66,7 @@ A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC,
 | --- | --- |
 | **Frontend** | React 19, TypeScript, React Router 7, Vite 8, Vitest + Testing Library, oxlint |
 | **Backend** | ASP.NET Core (.NET 9), JWT bearer auth (read from a cookie), Swagger |
-| **Image processing** | [SixLabors.ImageSharp](https://github.com/SixLabors/ImageSharp) 4, [Magick.NET](https://github.com/dlemstra/Magick.NET) for HEIC/AVIF |
+| **Image processing** | [Magick.NET](https://github.com/dlemstra/Magick.NET) (ImageMagick, Apache 2.0) for every format, including HEIC and AVIF |
 | **Messaging** | RabbitMQ 4 + [MassTransit](https://masstransit.io/) 8 (Apache-2.0), SignalR for browser notifications |
 | **Data** | PostgreSQL 17 + EF Core 8 (Npgsql) |
 | **Sessions** | Redis (`IDistributedCache`) |
@@ -90,7 +90,7 @@ flowchart LR
 
     subgraph Worker["Processing consumer<br/>(in the API or ImageCompressor.Worker)"]
         CompC["ProcessImageConsumer"]
-        Comp["ImageCompressionService<br/>(ImageSharp + Magick.NET)"]
+        Comp["ImageCompressionService<br/>(Magick.NET)"]
     end
 
     PG[("PostgreSQL<br/>users, image records")]
@@ -321,15 +321,17 @@ curl -b cookies.txt http://localhost:5114/api/image/42
 | **JPEG** | Re-encoded with the chosen quality |
 | **WebP** | Lossy with the chosen quality; quality `100` switches to lossless |
 | **PNG** | Below `100`, quantized to an optimized palette of 16–256 colors (similar to pngquant). At `100`, lossless with maximum compression. |
-| **GIF** | Palette reduced to 16–256 colors depending on quality |
+| **GIF** | Palette reduced to 16–256 colors depending on quality; animations keep all frames |
 | **TIFF** | Re-encoded with Deflate compression |
-| **AVIF** | Encoded by ImageMagick with the chosen quality |
-| **HEIC/HEIF** (input only) | Decoded by ImageMagick; converted to JPEG unless another format is chosen |
-| **BMP, others** | Re-encoded with the default encoder of the same format |
+| **AVIF** | Encoded with the chosen quality |
+| **HEIC/HEIF** (input only) | Converted to JPEG when compressed, or to the chosen format |
+| **BMP** | Re-encoded as is |
+
+Other formats are rejected.
 
 When **converting**, transparent areas are flattened onto white for JPEG and BMP, and animations keep only the first frame unless the target is GIF or WebP.
 
-ImageMagick only ever receives files whose `ftyp` signature identifies them as HEIC/HEIF/AVIF, with the format set explicitly, so it never auto-detects (and parses) arbitrary formats such as SVG or PostScript.
+All formats are processed by ImageMagick through Magick.NET. The input format is first recognized by its signature (magic bytes) and then passed to ImageMagick explicitly, so ImageMagick never auto-detects (and parses) arbitrary formats such as SVG, MVG or PostScript.
 
 For every format:
 
@@ -377,7 +379,7 @@ ImageCompressor/
 │   ├── docker-compose.yml             # PostgreSQL, Redis, MinIO, RabbitMQ
 │   └── scripts/                       # dev.sh (one-command local run), minio-init.sh
 ├── ImageCompressor.Authorization/     # JWT cookie auth, Redis sessions, password hashing
-├── ImageCompressor.Core/              # Compression and conversion (ImageSharp + Magick.NET)
+├── ImageCompressor.Core/              # Compression and conversion (Magick.NET)
 ├── ImageCompressor.Messaging/         # MassTransit/RabbitMQ setup and message contracts
 ├── ImageCompressor.Processing/        # Compression consumers (hosted by the API or the worker)
 ├── ImageCompressor.Worker/            # Standalone host for the compression consumers
