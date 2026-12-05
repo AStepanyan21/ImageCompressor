@@ -215,6 +215,8 @@ dotnet test ImageCompressor.sln
 
 For frontend changes run `npm test`, `npm run lint` and `npm run build` in `ClientApp/`.
 
+CI: `.github/workflows/ci.yml` runs on every pull request into `main` (and on pushes to `main`). The `Backend` job restores, builds (Debug: ImageSharp 4 fails Release builds without a Six Labors license) and runs `dotnet test`; the `Frontend` job runs `npm ci`, `npm run lint`, `npm test` and `npm run build` with Node 22. Both checks must be green before merging (make them required in the branch protection rule for `main`). Keep these commands in sync with the workflow when changing them.
+
 For endpoint-level changes, also verify manually through Swagger or HTTP requests after starting dependencies and the API.
 
 One command for the whole local stack (containers, MinIO bucket, migrations, build, API, Vite). Ctrl+C stops the apps, and `stop` stops the containers:
