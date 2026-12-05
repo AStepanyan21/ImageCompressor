@@ -4,7 +4,7 @@
 
 **Make images lighter and convert them between formats.**
 
-A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC, GIF, BMP and TIFF images. Uploads are processed in the background by a RabbitMQ-driven worker, and the page updates live over SignalR. You pick the quality and output format and compare the original with the result using a before/after slider. Your history, including the originals, is saved to your account.
+A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC, GIF, BMP and TIFF images. Uploads are processed in the background by a RabbitMQ-driven worker, and the page updates live over SignalR. Compression and conversion are two separate tools, each with its own page and history: compression keeps the format and lets you pick the quality, conversion changes the format. You compare the original with the result using a before/after slider, and both the original and the result are saved to your account.
 
 ![.NET 9](https://img.shields.io/badge/.NET-9-512BD4?logo=dotnet&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
@@ -37,14 +37,14 @@ A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC,
 
 ## Features
 
-- 🗜️ **Compression**: by default a JPEG stays a JPEG and a PNG stays a PNG, and the result is never larger than the original.
-- 🔄 **Format conversion** to JPEG, PNG, WebP, AVIF, GIF, BMP or TIFF. HEIC/HEIF photos (e.g. from iPhone) are accepted and become JPEG unless another format is chosen.
-- ⚙️ **Background processing**: the API stores the original and queues a job in RabbitMQ; a MassTransit consumer compresses it. It runs inside the API or as a separate worker process.
+- 🗜️ **Compression** (`/compress`): a JPEG stays a JPEG and a PNG stays a PNG, and the result is never larger than the original. HEIC/HEIF photos (e.g. from iPhone) become JPEG.
+- 🔄 **Conversion** (`/convert`) to JPEG, PNG, WebP, AVIF, GIF, BMP or TIFF. Lossy targets (JPEG, WebP, AVIF) take a quality (default 90); PNG, GIF, BMP and TIFF are converted without quality loss.
+- ⚙️ **Background processing**: the API stores the original and queues a job in RabbitMQ; a MassTransit consumer compresses or converts it. It runs inside the API or as a separate worker process.
 - ⚡ **Live status** over SignalR: queued → processing → done/failed, with polling as a fallback.
-- 🎚️ **Adjustable quality** from 1 to 100 (default 75) using a slider.
+- 🎚️ **Adjustable quality** from 1 to 100 using a slider (default 75 for compression, 90 for lossy conversion).
 - ↔️ **Before/after slider**: drag the divider with a mouse, a finger or the keyboard to compare the original with the result.
-- 🖼️ **Upload history** with thumbnails, status, sizes, savings and quality. Originals are kept and can be downloaded. Entries can be deleted together with their files. A full-screen viewer supports arrow-key navigation.
-- 📥 **Downloads** use the original file name with a `-compressed` suffix.
+- 🖼️ **Separate compression and conversion histories** with thumbnails, status, sizes (and formats for conversions), savings and quality. Originals are kept and can be downloaded. Entries can be deleted together with their files. A full-screen viewer supports arrow-key navigation.
+- 📥 **Downloads** use the original file name (with a `-compressed` suffix for compressed images).
 - 🔐 **Accounts**: sign-up and login with an HttpOnly JWT cookie and server-side sessions in Redis.
 - 🔒 **Private storage**: images are streamed through the API with per-user access checks, so the bucket is never public.
 - 🌍 **English and Russian UI**, switchable at runtime. The choice is remembered.
@@ -87,14 +87,14 @@ flowchart LR
         StatusC["ImageStatusChangedConsumer"]
     end
 
-    subgraph Worker["Compression consumer<br/>(in the API or ImageCompressor.Worker)"]
-        CompC["CompressImageConsumer"]
+    subgraph Worker["Processing consumer<br/>(in the API or ImageCompressor.Worker)"]
+        CompC["ProcessImageConsumer"]
         Comp["ImageCompressionService<br/>(ImageSharp + Magick.NET)"]
     end
 
     PG[("PostgreSQL<br/>users, image records")]
     RD[("Redis<br/>sessions")]
-    S3[("MinIO / S3<br/>originals + compressed")]
+    S3[("MinIO / S3<br/>originals + results")]
     MQ[["RabbitMQ"]]
 
     SPA -- "same-origin /api<br/>HttpOnly cookie" --> Auth
@@ -104,7 +104,7 @@ flowchart LR
     Auth --> RD
     Img --> PG
     Img --> S3
-    Img -- "CompressImage" --> MQ
+    Img -- "ProcessImage" --> MQ
     MQ --> CompC
     CompC --> Comp
     CompC --> S3
@@ -116,10 +116,10 @@ flowchart LR
 
 **An upload, step by step:**
 
-1. The SPA sends the file, the quality and an optional output format to `POST /api/image/upload`.
+1. The SPA sends the file and the quality to `POST /api/image/compress`, or the file, the target format and (for lossy formats) the quality to `POST /api/image/convert`.
 2. The API checks the session cookie (the JWT carries a session id, the session lives in Redis) and reads only the image header to reject non-images and images over 100 MP right away.
-3. The original is streamed to S3 under `originals/{userId}/{guid}.{ext}`, a `Pending` record is saved, and a `CompressImage` command is sent to the `compress-image` queue. The API answers **202 Accepted**.
-4. The consumer downloads the original to a temp file, applies EXIF orientation, strips metadata, compresses/converts it and uploads the result to `compressed/{userId}/{guid}.{ext}`. The record becomes `Completed` (or `Failed` with a reason).
+3. The original is streamed to S3 under `originals/{userId}/{guid}.{ext}`, a `Pending` record with its operation (`Compress` or `Convert`) is saved, and a `ProcessImage` command is sent to the `process-image` queue. The API answers **202 Accepted**.
+4. The consumer downloads the original to a temp file, applies EXIF orientation, strips metadata, compresses or converts it and uploads the result to `compressed/` or `converted/{userId}/{guid}.{ext}`. The record becomes `Completed` (or `Failed` with a reason).
 5. The consumer publishes `ImageStatusChanged`; every API instance receives it and pushes the updated image to the owner's browser through SignalR.
 
 The SPA always calls the API with **relative** `/api/...` URLs. In development Vite proxies them to the API. In production the API serves the built SPA from `wwwroot`. Because the SPA and the API share one origin, the `SameSite=Strict` auth cookie works without any CORS setup.
@@ -256,10 +256,11 @@ All errors share one shape: `{ "message": "..." }`. Endpoints marked 🔒 requir
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `POST` | `/api/image/upload` 🔒 | `multipart/form-data` with a `file` (up to 4 GB), an optional `quality` (1–100, default `75`) and an optional `format` (`jpeg`, `png`, `webp`, `avif`, `gif`, `bmp`, `tiff`). Returns `202` with the record in `Pending` state · `400` not an image / too many pixels / bad format · `413` too large · `503` queue unavailable. |
-| `GET` | `/api/image` 🔒 | Lists the current user's images, newest first. |
+| `POST` | `/api/image/compress` 🔒 | `multipart/form-data` with a `file` (up to 4 GB) and an optional `quality` (1–100, default `75`). Keeps the format. Returns `202` with the record in `Pending` state · `400` not an image / too many pixels · `413` too large · `503` queue unavailable. |
+| `POST` | `/api/image/convert` 🔒 | `multipart/form-data` with a `file`, a required `format` (`jpeg`, `png`, `webp`, `avif`, `gif`, `bmp`, `tiff`) and an optional `quality` (JPEG/WebP/AVIF only, default `90`; other formats are lossless). Same responses as compress, plus `400` for a bad format or an image already in that format. |
+| `GET` | `/api/image?operation=compress\|convert` 🔒 | Lists the current user's images of one operation (all without `operation`), newest first. |
 | `GET` | `/api/image/{id}` 🔒 | One image record (status, sizes, URLs). |
-| `GET` | `/api/image/{id}/content` 🔒 | Streams the compressed image (`409` until it is ready). Add `?download=true` to download it. |
+| `GET` | `/api/image/{id}/content` 🔒 | Streams the result (compressed or converted) (`409` until it is ready). Add `?download=true` to download it. |
 | `GET` | `/api/image/{id}/original` 🔒 | Streams the original upload (`404` for images uploaded before originals were kept). Supports `?download=true`. |
 | `DELETE` | `/api/image/{id}` 🔒 | Deletes the record and both files. `204`. |
 
@@ -268,7 +269,7 @@ All errors share one shape: `{ "message": "..." }`. Endpoints marked 🔒 requir
 `/hubs/images` (SignalR, 🔒 cookie) sends `imageUpdated` with the full image record whenever its status changes to `Processing`, `Completed` or `Failed`.
 
 <details>
-<summary>Example: upload with curl</summary>
+<summary>Example: convert with curl</summary>
 
 ```bash
 # Log in and store the cookie
@@ -276,9 +277,13 @@ curl -c cookies.txt -H 'Content-Type: application/json' \
   -d '{"username":"alice","password":"secret"}' \
   http://localhost:5114/api/auth/login
 
-# Queue an image for compression with quality 60, converted to WebP
-curl -b cookies.txt -F file=@photo.jpg -F quality=60 -F format=webp \
-  http://localhost:5114/api/image/upload
+# Queue a JPEG for conversion to WebP with quality 60
+curl -b cookies.txt -F file=@photo.jpg -F format=webp -F quality=60 \
+  http://localhost:5114/api/image/convert
+
+# Or compress it as JPEG with quality 60
+curl -b cookies.txt -F file=@photo.jpg -F quality=60 \
+  http://localhost:5114/api/image/compress
 
 # Check its status
 curl -b cookies.txt http://localhost:5114/api/image/42
@@ -287,13 +292,14 @@ curl -b cookies.txt http://localhost:5114/api/image/42
 ```json
 {
   "id": 42,
+  "operation": "Convert",
   "originalFileName": "photo.jpg",
   "status": "Completed",
   "errorMessage": null,
-  "contentType": "image/webp",
+  "resultContentType": "image/webp",
   "originalContentType": "image/jpeg",
   "originalSize": 1786144,
-  "compressedSize": 101234,
+  "resultSize": 101234,
   "quality": 60,
   "targetFormat": "webp",
   "createdAt": "2026-11-30T14:06:00Z",
@@ -349,8 +355,8 @@ dotnet test ImageCompressor.sln
 cd ClientApp && npm test && npm run lint
 ```
 
-- **Backend:** compression and conversion for each format (including HEIC and AVIF), metadata stripping, pixel limit, quality validation, broken and empty files, the compression consumer (success, conversion, bad input, deleted images, redelivery, retries), fault handling, response mapping, the upload size filter, password hashing and the auth service.
-- **Frontend:** the API client, login and registration forms, route guards, the upload flow with live status updates and polling, format selection, the 4 GB check, deletion, the before/after slider (mouse and keyboard), the image viewer and language switching.
+- **Backend:** compression and conversion for each format (including HEIC and AVIF), metadata stripping, pixel limit, quality validation, broken and empty files, the processing consumer (compression, lossy and lossless conversion, bad input, deleted images, redelivery, retries), fault handling, response mapping, the upload size filter, password hashing and the auth service.
+- **Frontend:** the API client, login and registration forms, route guards, the compression and conversion pages with live status updates and polling, format and quality selection, separate histories, the 4 GB check, deletion, the before/after slider (mouse and keyboard), the image viewer and language switching.
 
 ## Project structure
 
@@ -359,9 +365,9 @@ ImageCompressor/
 ├── ClientApp/                         # React + Vite SPA
 │   └── src/
 │       ├── auth/                      # AuthContext, route guards
-│       ├── components/                # UploadForm, ImageCompare, ImageViewer, ImageHistory, …
+│       ├── components/                # ImageToolForm, ProcessingResult, ImageCompare, ImageViewer, ImageHistory, …
 │       ├── i18n/                      # EN / RU translations
-│       ├── pages/                     # Login, Register, Upload
+│       ├── pages/                     # Login, Register, ImageToolPage (/compress, /convert)
 │       ├── realtime/                  # SignalR subscription hook
 │       └── services/api.ts            # Typed API client
 ├── ImageCompressor/                   # ASP.NET Core host: controllers, SignalR hub, config, Docker
@@ -396,6 +402,7 @@ ImageCompressor/
 - [x] Upload limits (4 GB, 100 megapixels)
 - [x] Background processing with RabbitMQ and live updates with SignalR
 - [x] Format conversion, HEIC/AVIF support, keeping originals
+- [x] Compression and conversion as separate tools with their own histories
 - [ ] Transactional outbox for queuing (needs EF Core 9; today a failed send marks the image as failed)
 - [ ] Upload progress bar for large files
 - [ ] Align the API Dockerfile with .NET 9, add a worker image and containerize the whole app

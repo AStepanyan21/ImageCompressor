@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react'
 import { useI18n } from '../i18n/I18nContext'
-import type { CompressedImage } from '../services/api'
+import type { ProcessedImage } from '../services/api'
 import { formatBytes, formatDate, formatPercent, savingsRatio } from '../utils/format'
 
 interface ImageViewerProps {
-  images: CompressedImage[]
+  images: ProcessedImage[]
   index: number
   onNavigate: (index: number) => void
   onClose: () => void
@@ -78,7 +78,7 @@ export function ImageViewer({ images, index, onNavigate, onClose }: ImageViewerP
   if (!image) return null
 
   const name = image.originalFileName || t('history.untitled')
-  const ratio = savingsRatio(image.originalSize, image.compressedSize)
+  const ratio = savingsRatio(image.originalSize, image.resultSize)
 
   return (
     <div className="viewer-backdrop" onClick={handleBackdropClick} data-testid="viewer-backdrop">
@@ -139,12 +139,12 @@ export function ImageViewer({ images, index, onNavigate, onClose }: ImageViewerP
           <div className="viewer-meta">
             <span>
               {image.originalSize > 0 && <>{formatBytes(image.originalSize, language, t)} → </>}
-              <strong>{formatBytes(image.compressedSize, language, t)}</strong>
+              <strong>{formatBytes(image.resultSize, language, t)}</strong>
               {ratio !== null && ratio > 0 && <span className="history-saved"> −{formatPercent(ratio, language)}</span>}
             </span>
             <span className="muted">
               {formatDate(image.createdAt, language)}
-              {image.quality > 0 && <> · {t('history.quality', { quality: image.quality })}</>}
+              {image.quality != null && image.quality > 0 && <> · {t('history.quality', { quality: image.quality })}</>}
             </span>
           </div>
           <div className="viewer-actions">

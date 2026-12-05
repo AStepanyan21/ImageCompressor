@@ -2,11 +2,23 @@ import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } fr
 import { useAuth } from '../auth/AuthContext'
 import { useI18n } from '../i18n/I18nContext'
 import { useObjectUrl } from '../hooks'
-import { ApiError, ImageService, MAX_FILE_SIZE, OUTPUT_FORMATS, type CompressedImage, type OutputFormat } from '../services/api'
+import {
+  ApiError,
+  FORMAT_MIME_TYPES,
+  ImageService,
+  isLossyFormat,
+  MAX_FILE_SIZE,
+  OUTPUT_FORMATS,
+  type ImageOperation,
+  type OutputFormat,
+  type ProcessedImage,
+} from '../services/api'
 import { getErrorMessage, isUnauthorized } from '../utils/errors'
 import { formatBytes } from '../utils/format'
 
 export const DEFAULT_QUALITY = 75
+export const DEFAULT_CONVERSION_QUALITY = 90
+export const DEFAULT_CONVERSION_FORMAT: OutputFormat = 'webp'
 
 /** Browsers often report an empty or generic MIME type for these, so the extension is checked too. */
 const EXTRA_IMAGE_EXTENSIONS = /\.(heic|heif|avif)$/i
@@ -15,19 +27,22 @@ function isImageFile(file: File): boolean {
   return file.type.startsWith('image/') || EXTRA_IMAGE_EXTENSIONS.test(file.name)
 }
 
-interface UploadFormProps {
-  /** Called when the original is uploaded and queued; compression continues in the background. */
-  onUploaded: (image: CompressedImage, originalFile: File) => void
+interface ImageToolFormProps {
+  operation: ImageOperation
+  /** Called when the original is uploaded and queued; processing continues in the background. */
+  onUploaded: (image: ProcessedImage, originalFile: File) => void
 }
 
-export function UploadForm({ onUploaded }: UploadFormProps) {
+/** Compression form (quality only) or conversion form (target format, plus quality for lossy formats). */
+export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
   const { t, language } = useI18n()
   const { handleUnauthorized } = useAuth()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [file, setFile] = useState<File | null>(null)
-  const [quality, setQuality] = useState(DEFAULT_QUALITY)
-  const [format, setFormat] = useState<OutputFormat | null>(null)
+  const isConvert = operation === 'Convert'
+  const [quality, setQuality] = useState(isConvert ? DEFAULT_CONVERSION_QUALITY : DEFAULT_QUALITY)
+  const [format, setFormat] = useState<OutputFormat>(DEFAULT_CONVERSION_FORMAT)
   const [isDragging, setIsDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -64,18 +79,28 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
     if (!isLoading) selectFile(e.dataTransfer.files?.[0])
   }
 
+  const showQuality = !isConvert || isLossyFormat(format)
+  // Converting a file to its own format is pointless (the API rejects it too).
+  const sameFormat = isConvert && file !== null && file.type === FORMAT_MIME_TYPES[format]
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!file) return
+    if (!file || sameFormat) return
 
     setError(null)
     setIsLoading(true)
     try {
-      const image = await ImageService.upload(file, quality, format)
+      const image = isConvert
+        ? await ImageService.convert(file, format, isLossyFormat(format) ? quality : null)
+        : await ImageService.compress(file, quality)
       onUploaded(image, file)
     } catch (err) {
       if (isUnauthorized(err)) {
         handleUnauthorized()
+        return
+      }
+      if (err instanceof ApiError && err.status === 400 && err.message.includes('already in')) {
+        setError(t('convert.sameFormat', { format: format.toUpperCase() }))
         return
       }
       if (err instanceof ApiError && err.status === 400 && err.message.includes('megapixels')) {
@@ -92,8 +117,8 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
 
   return (
     <div className="card upload-card">
-      <h2>{t('upload.title')}</h2>
-      <p className="card-subtitle">{t('app.tagline')}</p>
+      <h2>{t(isConvert ? 'convert.title' : 'compress.title')}</h2>
+      <p className="card-subtitle">{t(isConvert ? 'convert.subtitle' : 'compress.subtitle')}</p>
 
       {error && (
         <div className="error-message" role="alert">
@@ -154,49 +179,57 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
           )}
         </div>
 
-        <div className="quality-control">
-          <div className="quality-header">
-            <label htmlFor="quality">{t('upload.quality')}</label>
-            <output htmlFor="quality" className="quality-value">{quality}</output>
+        {isConvert && (
+          <div className="format-control">
+            <label htmlFor="format">{t('convert.format')}</label>
+            <select
+              id="format"
+              value={format}
+              onChange={(e) => setFormat(e.target.value as OutputFormat)}
+              disabled={isLoading}
+            >
+              {OUTPUT_FORMATS.map((value) => (
+                <option key={value} value={value}>
+                  {value.toUpperCase()}
+                </option>
+              ))}
+            </select>
+            <p className="hint">{t(isLossyFormat(format) ? 'convert.lossyHint' : 'convert.losslessHint')}</p>
+            {sameFormat && (
+              <p className="hint hint-warning" role="status">
+                {t('convert.sameFormat', { format: format.toUpperCase() })}
+              </p>
+            )}
           </div>
-          <input
-            id="quality"
-            type="range"
-            min={1}
-            max={100}
-            step={1}
-            value={quality}
-            onChange={(e) => setQuality(Number(e.target.value))}
-            disabled={isLoading}
-          />
-          <p className="hint">{t('upload.qualityHint')}</p>
-        </div>
+        )}
 
-        <div className="format-control">
-          <label htmlFor="format">{t('upload.format')}</label>
-          <select
-            id="format"
-            value={format ?? ''}
-            onChange={(e) => setFormat((e.target.value || null) as OutputFormat | null)}
-            disabled={isLoading}
-          >
-            <option value="">{t('upload.formatKeep')}</option>
-            {OUTPUT_FORMATS.map((value) => (
-              <option key={value} value={value}>
-                {value.toUpperCase()}
-              </option>
-            ))}
-          </select>
-          <p className="hint">{t('upload.formatHint')}</p>
-        </div>
+        {showQuality && (
+          <div className="quality-control">
+            <div className="quality-header">
+              <label htmlFor="quality">{t('upload.quality')}</label>
+              <output htmlFor="quality" className="quality-value">{quality}</output>
+            </div>
+            <input
+              id="quality"
+              type="range"
+              min={1}
+              max={100}
+              step={1}
+              value={quality}
+              onChange={(e) => setQuality(Number(e.target.value))}
+              disabled={isLoading}
+            />
+            <p className="hint">{t(isConvert ? 'convert.qualityHint' : 'upload.qualityHint')}</p>
+          </div>
+        )}
 
-        <button type="submit" disabled={!file || isLoading} className="btn-primary btn-block">
+        <button type="submit" disabled={!file || sameFormat || isLoading} className="btn-primary btn-block">
           {isLoading ? (
             <>
               <span className="spinner spinner-small" aria-hidden="true" /> {t('upload.submitting')}
             </>
           ) : (
-            t('upload.submit')
+            t(isConvert ? 'convert.submit' : 'compress.submit')
           )}
         </button>
       </form>

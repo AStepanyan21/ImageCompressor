@@ -4,22 +4,22 @@ Guidance for coding agents working in this repository.
 
 ## Project Overview
 
-ImageCompressor is an ASP.NET Core Web API solution for user authentication and image compression/conversion. Compression runs in the background (RabbitMQ + MassTransit) and the browser is notified via SignalR.
+ImageCompressor is an ASP.NET Core Web API solution for user authentication and two separate image operations: compression (same format, smaller file) and conversion (another format). Processing runs in the background (RabbitMQ + MassTransit) and the browser is notified via SignalR.
 
 The solution is split into several projects:
 
 - `ImageCompressor/` - main ASP.NET Core API host, controllers, SignalR hub (`Hubs/`), status-event consumer (`Consumers/`), configuration, Docker files.
 - `ImageCompressor.Authorization/` - JWT cookie authentication, Redis-backed user sessions, auth services.
 - `ImageCompressor.Core/` - image compression/conversion service: SixLabors ImageSharp, plus Magick.NET for HEIC/HEIF/AVIF.
-- `ImageCompressor.Messaging/` - MassTransit over RabbitMQ (`AddMessaging`), message contracts (`CompressImage`, `ImageStatusChanged`), queue names.
-- `ImageCompressor.Processing/` - compression consumers (`CompressImageConsumer`, `CompressImageFaultConsumer`), hosted by the API or the worker.
-- `ImageCompressor.Worker/` - thin standalone host for the compression consumers.
+- `ImageCompressor.Messaging/` - MassTransit over RabbitMQ (`AddMessaging`), message contracts (`ProcessImage`, `ImageStatusChanged`), queue names.
+- `ImageCompressor.Processing/` - image processing consumers (`ProcessImageConsumer`, `ProcessImageFaultConsumer`), hosted by the API or the worker.
+- `ImageCompressor.Worker/` - thin standalone host for the image processing consumers.
 - `ImageCompressor.Storage/` - S3-compatible storage integration, intended for MinIO/AWS S3.
 - `ImageCompressor.EntityFramework/` - EF Core PostgreSQL context, entities, repositories, migrations.
 - `ImageCompressor.Models/` - request/response DTOs.
 - `ImageCompressor.Exceptions/` - shared exception type and exception middleware.
 - `ImageCompressor.Tests/` - xUnit tests for auth and compression.
-- `ClientApp/` - React + Vite SPA (login, registration, image upload, history). Built into `ImageCompressor/wwwroot`.
+- `ClientApp/` - React + Vite SPA (login, registration, `/compress` and `/convert` pages, each with its own history). Built into `ImageCompressor/wwwroot`.
 
 The public API surface is currently small:
 
@@ -27,10 +27,11 @@ The public API surface is currently small:
 - `POST /api/auth/login` - `{ username, password }`.
 - `POST /api/auth/logout` - clears the session and cookie (works without a valid session).
 - `GET /api/auth/me` - current user `{ username }` or 401.
-- `POST /api/image/upload` - multipart `file` (up to 4 GB) + optional `quality` (1-100, default 75) + optional `format` (`jpeg|png|webp|avif|gif|bmp|tiff`). Stores the original, queues compression, returns **202** with the record in `Pending` state. 400 bad image/format/>100 MP, 413 too large, 503 queue unavailable. Authenticated.
-- `GET /api/image` - current user's images (history, any status). Authenticated.
+- `POST /api/image/compress` - multipart `file` (up to 4 GB) + optional `quality` (1-100, default 75). Keeps the source format (HEIC/HEIF becomes JPEG). Stores the original, queues processing, returns **202** with the record in `Pending` state. 400 bad image/>100 MP, 413 too large, 503 queue unavailable. Authenticated.
+- `POST /api/image/convert` - multipart `file` + required `format` (`jpeg|png|webp|avif|gif|bmp|tiff`) + optional `quality` (only for lossy JPEG/WebP/AVIF, default 90; ignored otherwise, the conversion is lossless). 400 also for a missing/unknown format or when the image is already in that format. Same 202/413/503 as compress.
+- `GET /api/image[?operation=compress|convert]` - current user's history (any status), newest first; all operations without the filter. Authenticated.
 - `GET /api/image/{id}` - one image record. Authenticated, owner only.
-- `GET /api/image/{id}/content[?download=true]` - streams the compressed image from S3 (409 until completed). Authenticated, owner only.
+- `GET /api/image/{id}/content[?download=true]` - streams the result (compressed or converted) from S3 (409 until completed). Authenticated, owner only.
 - `GET /api/image/{id}/original[?download=true]` - streams the original (404 for old records without one). Authenticated, owner only.
 - `DELETE /api/image/{id}` - deletes the record and both S3 objects, 204. Authenticated, owner only.
 - SignalR hub `/hubs/images` (authenticated by the same cookie) - server sends `imageUpdated` with the full image record on every status change.
@@ -99,7 +100,7 @@ Important sections:
 - `AuthOptions` - JWT lifetime, signing key, cookie behavior.
 - `AwsOptions` - S3/MinIO credentials, bucket, region, and service URL.
 - `RabbitMq` - RabbitMQ host, port, vhost, credentials.
-- `Worker` - `Enabled` (API hosts the compression consumer, default `true`), `ConcurrentMessageLimit` (default 2), `TempDirectory`.
+- `Worker` - `Enabled` (API hosts the processing consumer, default `true`), `ConcurrentMessageLimit` (default 2), `TempDirectory`.
 
 `ImageCompressor.Worker/appsettings*.json` repeats `ConnectionStrings`, `AwsOptions`, `RabbitMq` and `Worker`. When the standalone worker runs, set `Worker:Enabled=false` for the API (both may run together; they compete for jobs).
 
@@ -129,7 +130,7 @@ Notes:
 - Legacy unsalted SHA256 hashes (base64 of a 32-byte digest) are still accepted on login and immediately replaced with a new hash (`IUserRepository.UpdatePasswordHash`); a failed upgrade does not block the login.
 - Unknown usernames still run a hash verification so login timing does not reveal whether a user exists.
 
-### Image Compression
+### Image Compression And Conversion
 
 `IImageCompressionService` has `IdentifyAsync` (header only: format, dimensions, limits) and `CompressAsync(input, output, CompressionOptions)`. Both streams must be seekable; the worker uses temp files because uploads can be 4 GB.
 
@@ -142,13 +143,14 @@ Current behavior:
 - Converting to JPEG/BMP flattens transparency onto white; non-GIF/WebP targets keep only the first animation frame.
 - EXIF orientation is applied to pixels, then EXIF/IPTC/XMP are stripped (ICC profile is kept).
 - When the format is kept, the result is never larger than the original (original bytes are returned). Conversions always produce the target format.
+- Compression passes no target format. Conversion passes the target and its quality (`CompressionQuality.ConversionDefault` = 90 for lossy formats, `OutputFormats.IsLossy`); lossless targets are stored with `Quality = null` and encoded at quality 100, which means no palette reduction and lossless WebP.
 - Limits (`ImageLimits`): 4 GiB file size, 100 megapixels. Invalid/unsupported/empty/too-large images throw `BaseExceptions` with 400.
 
 ### Background Processing
 
-Flow: `ImageController.Upload` → `IdentifyAsync` → original streamed to S3 → `Pending` record → `CompressImage` **sent** to queue `compress-image` (`QueueNames`; sending, not publishing, so the queue exists even before any worker started) → 202.
+Flow: `ImageController.Compress`/`Convert` → `IdentifyAsync` (convert: reject the same format) → original streamed to S3 → `Pending` record with `Operation` → `ProcessImage` **sent** to queue `process-image` (`QueueNames`; sending, not publishing, so the queue exists even before any worker started) → 202.
 
-`CompressImageConsumer`: `TryStartProcessing` (Pending/Processing → Processing; returns false for finished/deleted, making redeliveries no-ops) → publishes `ImageStatusChanged(Processing)` → downloads original to a temp file → compresses to another temp file → uploads `compressed/{userId}/{guid}{ext}` → `MarkCompleted` → publishes `Completed`. `BaseExceptions` mean bad input: `MarkFailed` with the message, no retry. Other exceptions are retried (5 s, 30 s, 2 min); after that `CompressImageFaultConsumer` marks the image failed. If `MarkCompleted` returns false (deleted meanwhile) the uploaded result is deleted.
+`ProcessImageConsumer`: `TryStartProcessing` (Pending/Processing → Processing; returns false for finished/deleted, making redeliveries no-ops) → publishes `ImageStatusChanged(Processing)` → downloads original to a temp file → compresses/converts to another temp file → uploads `compressed/{userId}/{guid}{ext}` or `converted/{userId}/{guid}{ext}` → `MarkCompleted` → publishes `Completed`. `BaseExceptions` mean bad input: `MarkFailed` with the message, no retry. Other exceptions are retried (5 s, 30 s, 2 min); after that `ProcessImageFaultConsumer` marks the image failed. If `MarkCompleted` returns false (deleted meanwhile) the uploaded result is deleted.
 
 The API consumes `ImageStatusChanged` on a temporary per-instance queue (`ImageStatusChangedConsumer`) and sends the full DTO to `Clients.User(userId)` on `ImageHub`. User id = `ClaimTypes.NameIdentifier` added by `UserSessionMiddleware`. The SPA fallback route excludes `/hubs`.
 
@@ -161,7 +163,7 @@ There is no transactional outbox: `MassTransit.EntityFrameworkCore` 8.x on net9 
 Current behavior:
 
 - `UploadAsync` takes a `Stream` and uses `TransferUtility` (multipart for large files); `DeleteAsync` ignores missing objects.
-- Both the original (`originals/{userId}/{guid}{ext}`) and the compressed image (`compressed/{userId}/{guid}{ext}`) are stored. Keys are generated on the server. Never use `IFormFile.FileName` as a key.
+- Both the original (`originals/{userId}/{guid}{ext}`) and the result (`compressed/...` or `converted/{userId}/{guid}{ext}`) are stored. Keys are generated on the server. Never use `IFormFile.FileName` as a key.
 - Images uploaded before originals were kept have `OriginalStorageKey = null`; they stay in history without an original.
 - The original file name is stored in the database only for display and download naming.
 - Files are streamed to clients through `GET /api/image/{id}/content`, not via public S3 URLs.
@@ -174,18 +176,19 @@ EF Core models:
   - `UserId`
   - `Username`
   - `HashedPassword`
-  - `CompressedImages`
-- `CompressedImage`
-  - `CompressedImageId`
-  - `StorageKey` (compressed, null until completed), `OriginalStorageKey` (null for old records)
-  - `OriginalFileName`, `OriginalContentType`, `ContentType` (compressed)
-  - `OriginalSize`, `CompressedSize`, `Quality`, `TargetFormat`
+  - `ProcessedImages`
+- `ProcessedImage` (table `ProcessedImages`, formerly `CompressedImages`; one row = one operation, "before" and "after")
+  - `ProcessedImageId`
+  - `Operation` (`Compress|Convert`, stored as string; old rows with a `TargetFormat` migrated as `Convert`)
+  - `ResultStorageKey` (null until completed), `OriginalStorageKey` (null for old records)
+  - `OriginalFileName`, `OriginalContentType`, `ResultContentType`
+  - `OriginalSize`, `ResultSize`, `Quality` (null for lossless conversions), `TargetFormat` (conversion only)
   - `Status` (`Pending|Processing|Completed|Failed`, stored as string; old rows migrated as `Completed`), `ErrorMessage`
   - `CreatedAt`, `ProcessedAt` (UTC)
   - `UserId`
   - `User`
 
-`Username` has a unique index. `CompressedImageRepository.GetCompressedImage(id, userId)` / `DeleteCompressedImage(id, userId)` return 404 for images of other users. Status transitions use `ExecuteUpdate` with a status condition, so concurrent deletes and redeliveries are safe.
+`Username` has a unique index. `ProcessedImageRepository.GetProcessedImage(id, userId)` / `DeleteProcessedImage(id, userId)` return 404 for images of other users. Status transitions use `ExecuteUpdate` with a status condition, so concurrent deletes and redeliveries are safe.
 
 ## Current Repository State To Respect
 
@@ -227,7 +230,7 @@ App output goes to `.dev-logs/` (gitignored). Manual equivalent:
 docker compose -f ImageCompressor/docker-compose.yml up -d
 ImageCompressor/scripts/minio-init.sh
 dotnet ef database update --project ImageCompressor.EntityFramework --startup-project ImageCompressor
-dotnet run --project ImageCompressor/ImageCompressor.csproj   # also runs the compression consumer
+dotnet run --project ImageCompressor/ImageCompressor.csproj   # also runs the processing consumer
 (cd ClientApp && npm run dev)
 # optional separate worker (then run the API with Worker__Enabled=false):
 dotnet run --project ImageCompressor.Worker/ImageCompressor.Worker.csproj
@@ -242,6 +245,6 @@ These are known issues or incomplete areas. Do not tackle them unless relevant t
 - Align Docker images with `net9.0`.
 - Align NuGet package versions with the target framework where appropriate.
 - Add controller/integration tests.
-- Transactional outbox for `CompressImage` (requires upgrading EF Core/Npgsql to 9).
+- Transactional outbox for `ProcessImage` (requires upgrading EF Core/Npgsql to 9).
 - Dockerfile for the worker; Magick.NET native libraries make images larger.
 - No upload progress in the SPA (uses `fetch`).

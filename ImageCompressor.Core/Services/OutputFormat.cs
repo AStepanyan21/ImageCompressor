@@ -54,6 +54,13 @@ public static class OutputFormats
         _ => "." + format.ToName()
     };
 
+    /// <summary>
+    /// Formats whose encoder takes a quality setting. Others are written losslessly when encoded at
+    /// <see cref="CompressionQuality.Max"/> (PNG/GIF keep all colors up to the 256-color GIF limit).
+    /// </summary>
+    public static bool IsLossy(this OutputFormat format) =>
+        format is OutputFormat.Jpeg or OutputFormat.Webp or OutputFormat.Avif;
+
     /// <summary>Formats without an alpha channel: transparent areas are flattened onto white.</summary>
     internal static bool SupportsTransparency(this OutputFormat format) =>
         format is not (OutputFormat.Jpeg or OutputFormat.Bmp);

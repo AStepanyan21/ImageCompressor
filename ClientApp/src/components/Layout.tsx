@@ -28,7 +28,8 @@ export function Layout() {
           <nav className="header-nav">
             {status === 'authenticated' && user && (
               <>
-                <NavLink to="/upload" className="nav-compress">{t('nav.compress')}</NavLink>
+                <NavLink to="/compress" className="nav-tool">{t('nav.compress')}</NavLink>
+                <NavLink to="/convert" className="nav-tool">{t('nav.convert')}</NavLink>
                 <span className="header-user" title={user.username}>{user.username}</span>
                 <button type="button" onClick={handleLogout} className="btn-secondary btn-small">
                   {t('nav.logout')}

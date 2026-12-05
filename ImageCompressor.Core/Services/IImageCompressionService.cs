@@ -30,6 +30,9 @@ public static class CompressionQuality
     public const int Min = 1;
     public const int Max = 100;
     public const int Default = 75;
+
+    /// <summary>Default for conversions to lossy formats: conversion should change the format, not visibly the image.</summary>
+    public const int ConversionDefault = 90;
 }
 
 public static class ImageLimits

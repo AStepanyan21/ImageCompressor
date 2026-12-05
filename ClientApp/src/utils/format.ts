@@ -29,3 +29,20 @@ export function formatDate(iso: string, language: Language): string {
   if (Number.isNaN(date.getTime())) return ''
   return new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
 }
+
+const FORMAT_LABELS: Record<string, string> = { 'svg+xml': 'SVG', 'x-icon': 'ICO', 'vnd.microsoft.icon': 'ICO' }
+
+/** Short format name for a MIME type: "image/webp" → "WEBP". */
+export function formatLabel(contentType: string | null | undefined): string {
+  const subtype = contentType?.split('/')[1]?.toLowerCase()
+  if (!subtype) return ''
+  return FORMAT_LABELS[subtype] ?? subtype.toUpperCase()
+}
+
+/** Formats most browsers cannot display (Safari can show TIFF, Chromium and Firefox cannot). */
+const NON_PREVIEWABLE = new Set(['image/tiff', 'image/heic', 'image/heif'])
+
+/** Whether an image of this MIME type can be shown in an <img>. */
+export function canPreview(contentType: string | null | undefined): boolean {
+  return !!contentType && !NON_PREVIEWABLE.has(contentType.toLowerCase())
+}

@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { AuthProvider } from '../auth/AuthContext'
 import { I18nProvider } from '../i18n/I18nContext'
 import type { Language } from '../i18n/translations'
-import type { CompressedImage } from '../services/api'
+import type { ProcessedImage } from '../services/api'
 
 export function renderWithProviders(
   ui: ReactElement,
@@ -23,16 +23,17 @@ export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-export function makeImage(overrides: Partial<CompressedImage> = {}): CompressedImage {
+export function makeImage(overrides: Partial<ProcessedImage> = {}): ProcessedImage {
   return {
     id: 1,
+    operation: 'Compress',
     originalFileName: 'photo.jpg',
     status: 'Completed',
     errorMessage: null,
-    contentType: 'image/jpeg',
+    resultContentType: 'image/jpeg',
     originalContentType: 'image/jpeg',
     originalSize: 2048,
-    compressedSize: 1024,
+    resultSize: 1024,
     quality: 75,
     targetFormat: null,
     createdAt: '2026-11-27T10:00:00Z',

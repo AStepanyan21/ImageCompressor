@@ -23,11 +23,11 @@ export function ProtectedRoute() {
 export function PublicOnlyRoute() {
   const { status } = useAuth()
   if (status === 'loading') return <FullPageLoader />
-  return status === 'anonymous' ? <Outlet /> : <Navigate to="/upload" replace />
+  return status === 'anonymous' ? <Outlet /> : <Navigate to="/compress" replace />
 }
 
 export function HomeRedirect() {
   const { status } = useAuth()
   if (status === 'loading') return <FullPageLoader />
-  return <Navigate to={status === 'authenticated' ? '/upload' : '/login'} replace />
+  return <Navigate to={status === 'authenticated' ? '/compress' : '/login'} replace />
 }

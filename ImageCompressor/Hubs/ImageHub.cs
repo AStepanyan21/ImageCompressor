@@ -12,7 +12,7 @@ public class ImageHub : Hub
 {
     public const string Path = "/hubs/images";
 
-    /// <summary>Client method receiving the updated image (<c>CompressedImageResponseData</c>).</summary>
+    /// <summary>Client method receiving the updated image (<c>ProcessedImageResponseData</c>).</summary>
     public const string ImageUpdatedMethod = "imageUpdated";
 
     public override async Task OnConnectedAsync()
