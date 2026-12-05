@@ -9,9 +9,7 @@ using ImageCompressor.Storage.Interfaces;
 using MassTransit;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.PixelFormats;
+using ImageMagick;
 
 namespace ImageCompressor.Tests.Processing;
 
@@ -86,17 +84,11 @@ public class ProcessImageConsumerTests
 
     private static byte[] NoisyPng()
     {
-        var random = new Random(1);
-        using var image = new Image<Rgba32>(48, 48);
-        image.ProcessPixelRows(rows =>
-        {
-            for (var y = 0; y < rows.Height; y++)
-                foreach (ref var pixel in rows.GetRowSpan(y))
-                    pixel = new Rgba32((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256));
-        });
-        using var ms = new MemoryStream();
-        image.Save(ms, new PngEncoder());
-        return ms.ToArray();
+        var pixels = new byte[48 * 48 * 3];
+        new Random(1).NextBytes(pixels);
+        using var image = new MagickImage();
+        image.ReadPixels(pixels, new PixelReadSettings(48, 48, StorageType.Char, PixelMapping.RGB));
+        return image.ToByteArray(MagickFormat.Png);
     }
 
     private string[] PublishedStatuses() => _published.Select(p => p.Status).ToArray();
