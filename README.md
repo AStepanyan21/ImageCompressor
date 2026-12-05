@@ -6,6 +6,7 @@
 
 A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC, GIF, BMP and TIFF images. Uploads are processed in the background by a RabbitMQ-driven worker, and the page updates live over SignalR. Compression and conversion are two separate tools, each with its own page and history: compression keeps the format and lets you pick the quality, conversion changes the format. You compare the original with the result using a before/after slider, and both the original and the result are saved to your account.
 
+[![CI](https://github.com/AStepanyan21/ImageCompressor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AStepanyan21/ImageCompressor/actions/workflows/ci.yml)
 ![.NET 9](https://img.shields.io/badge/.NET-9-512BD4?logo=dotnet&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
@@ -354,6 +355,8 @@ dotnet test ImageCompressor.sln
 ```bash
 cd ClientApp && npm test && npm run lint
 ```
+
+The same checks run in GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every pull request into `main`: the **Backend** job builds the solution and runs the xUnit tests, the **Frontend** job runs lint, Vitest and the production build. A pull request is merged only when both are green.
 
 - **Backend:** compression and conversion for each format (including HEIC and AVIF), metadata stripping, pixel limit, quality validation, broken and empty files, the processing consumer (compression, lossy and lossless conversion, bad input, deleted images, redelivery, retries), fault handling, response mapping, the upload size filter, password hashing and the auth service.
 - **Frontend:** the API client, login and registration forms, route guards, the compression and conversion pages with live status updates and polling, format and quality selection, separate histories, the 4 GB check, deletion, the before/after slider (mouse and keyboard), the image viewer and language switching.
