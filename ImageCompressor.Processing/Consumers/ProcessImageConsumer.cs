@@ -1,5 +1,4 @@
 using ImageCompressor.Core.Services;
-using ImageCompressor.EntityFramework.DAO;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Exceptions;
@@ -13,17 +12,23 @@ using Microsoft.Extensions.Options;
 namespace ImageCompressor.Processing.Consumers;
 
 /// <summary>
-/// Downloads the original to a temp file, compresses or converts it to another temp file and uploads the result.
-/// Temp files (not memory) are used because uploads can be up to 4 GB.
+/// The heavy step: downloads the original to a temp file, compresses or converts it to another temp file and
+/// uploads the result. Temp files (not memory) are used because uploads can be up to 4 GB.
 /// </summary>
+/// <remarks>
+/// Runs without a database transaction (processing can take minutes) and does not change the status itself:
+/// it sends <see cref="ImageProcessed"/> or <see cref="ImageProcessingFailed"/> to
+/// <see cref="FinishImageProcessingConsumer"/>, which does it together with the event. If the message cannot be
+/// sent, the consumer fails and the message is retried.
+/// </remarks>
 internal class ProcessImageConsumer(
     IProcessedImageRepository repository,
     IStorageService storage,
     IImageCompressionService compressor,
     IOptions<WorkerOptions> options,
-    ILogger<ProcessImageConsumer> logger) : IConsumer<ProcessImage>
+    ILogger<ProcessImageConsumer> logger) : IConsumer<RunImageProcessing>
 {
-    public async Task Consume(ConsumeContext<ProcessImage> context)
+    public async Task Consume(ConsumeContext<RunImageProcessing> context)
     {
         var ct = context.CancellationToken;
         var imageId = context.Message.ImageId;
@@ -35,13 +40,12 @@ internal class ProcessImageConsumer(
             return;
         }
 
-        if (!await repository.TryStartProcessing(imageId, ct))
+        if (image.Status != ImageProcessingStatus.Processing)
         {
+            // A redelivery after the image was already finished.
             logger.LogInformation("Image {ImageId} is already {Status}, skipping", imageId, image.Status);
             return;
         }
-
-        await PublishStatus(context, image, ImageProcessingStatus.Processing);
 
         if (image.OriginalStorageKey is null)
         {
@@ -86,25 +90,21 @@ internal class ProcessImageConsumer(
         output.Position = 0;
         await storage.UploadAsync(storageKey, output, result.ContentType, ct);
 
-        var completed = await repository.MarkCompleted(imageId, new CompletedImageData
+        try
         {
-            ResultStorageKey = storageKey,
-            ResultContentType = result.ContentType,
-            ResultSize = result.CompressedSize
-        }, ct);
-
-        if (!completed)
+            await SendToFinish(context,
+                new ImageProcessed(imageId, storageKey, result.ContentType, result.CompressedSize));
+        }
+        catch
         {
-            // Deleted (or finished by another delivery) while we were compressing: drop our result.
-            logger.LogInformation("Image {ImageId} changed during processing, discarding the result", imageId);
+            // The retry uploads a new result under a new key: do not leave this one behind.
             await storage.DeleteAsync(storageKey, CancellationToken.None);
-            return;
+            throw;
         }
 
         logger.LogInformation(
             "Image {ImageId} processed ({Operation}): {OriginalSize} -> {ResultSize} bytes ({ContentType})",
             imageId, image.Operation, result.OriginalSize, result.CompressedSize, result.ContentType);
-        await PublishStatus(context, image, ImageProcessingStatus.Completed);
     }
 
     private static OutputFormat? ParseTarget(ProcessedImage image) =>
@@ -113,12 +113,14 @@ internal class ProcessImageConsumer(
     private async Task Fail(ConsumeContext context, ProcessedImage image, string message)
     {
         logger.LogWarning("Image {ImageId} failed: {Error}", image.ProcessedImageId, message);
-        if (await repository.MarkFailed(image.ProcessedImageId, message, context.CancellationToken))
-            await PublishStatus(context, image, ImageProcessingStatus.Failed);
+        await SendToFinish(context, new ImageProcessingFailed(image.ProcessedImageId, message));
     }
 
-    private static Task PublishStatus(ConsumeContext context, ProcessedImage image, ImageProcessingStatus status) =>
-        context.Publish(new ImageStatusChanged(image.ProcessedImageId, image.UserId, status.ToString()));
+    private static async Task SendToFinish<T>(ConsumeContext context, T message) where T : class
+    {
+        var endpoint = await context.GetSendEndpoint(QueueNames.FinishImageProcessingAddress);
+        await endpoint.Send(message, context.CancellationToken);
+    }
 
     private static FileStream CreateTempFile(string directory) => new(
         Path.Combine(directory, $"imgc-{Guid.NewGuid():N}.tmp"),

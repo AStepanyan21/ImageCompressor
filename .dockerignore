@@ -23,3 +23,12 @@
 **/values.dev.yaml
 LICENSE
 README.md
+# Built inside the image; a local build must not leak into it.
+ImageCompressor/wwwroot
+ClientApp/dist
+# Not needed to build the images.
+ImageCompressor.Tests
+.dev-logs
+**/TestResults
+docs
+.github

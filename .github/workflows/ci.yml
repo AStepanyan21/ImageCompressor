@@ -36,6 +36,8 @@ jobs:
       - name: Build
         run: dotnet build ImageCompressor.sln --configuration Release --no-restore
 
+      # Includes the integration tests (Category=Integration): Testcontainers starts PostgreSQL, Redis,
+      # MinIO and RabbitMQ through the Docker daemon that ubuntu-latest runners provide.
       - name: Test
         run: >
           dotnet test ImageCompressor.sln --configuration Release --no-build
@@ -75,3 +77,27 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [api, worker, migrator]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Builds the image (not pushed) so a broken Dockerfile or publish step fails the PR.
+      - name: Build ${{ matrix.target }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ImageCompressor/Dockerfile
+          target: ${{ matrix.target }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}

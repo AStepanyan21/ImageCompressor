@@ -1,0 +1,103 @@
+# The whole application in containers, on top of the infrastructure in docker-compose.yml.
+#
+#   cp ImageCompressor/.env.example ImageCompressor/.env   # then set AUTH_SIGNING_KEY
+#   docker compose -f ImageCompressor/docker-compose.yml -f ImageCompressor/docker-compose.app.yml up -d --build
+#
+# Open http://localhost:8080 (APP_PORT). docker-compose.yml alone still starts only the infrastructure
+# for local development (scripts/dev.sh), so the two setups share the same data volumes.
+#
+# Start order: migrator (database migrations) and minio-init (bucket) run once and exit; the API and the
+# worker start after both finished successfully. Image processing runs in the worker, not in the API.
+
+x-database: &database
+  ConnectionStrings__ImageCompressorDb: "Host=imageCompressorDb;Database=image_compressor_db;Username=image_compressor_user;Password=image_compressor_password"
+
+x-backend: &backend
+  <<: *database
+  AwsOptions__AccessKey: ${MINIO_ROOT_USER:-minioadmin}
+  AwsOptions__SecretKey: ${MINIO_ROOT_PASSWORD:-minioadmin}
+  AwsOptions__Region: us-east-1
+  AwsOptions__BucketName: ${MINIO_BUCKET:-mybucket}
+  AwsOptions__ServiceUrl: http://minio:9000
+  RabbitMq__Host: rabbitmq
+  RabbitMq__Port: "5672"
+  RabbitMq__VirtualHost: /
+  RabbitMq__Username: ${RABBITMQ_USER:-image_compressor}
+  RabbitMq__Password: ${RABBITMQ_PASSWORD:-image_compressor_password}
+
+x-build: &build
+  context: ..
+  dockerfile: ImageCompressor/Dockerfile
+
+services:
+  migrator:
+    build:
+      <<: *build
+      target: migrator
+    image: image-compressor-migrator
+    environment:
+      <<: *database
+    depends_on:
+      imageCompressorDb:
+        condition: service_healthy
+    restart: "no"
+
+  minio-init:
+    # The MinIO image ships the mc client (same steps as scripts/minio-init.sh).
+    image: coollabsio/minio:RELEASE.2025-10-15T17-29-55Z
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-mybucket}
+    entrypoint: ["/bin/sh", "-c"]
+    # The bucket stays private: images are served through the API with per-user access checks.
+    command:
+      - >-
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null
+        && mc mb --ignore-existing "local/$$MINIO_BUCKET"
+        && mc anonymous set none "local/$$MINIO_BUCKET"
+    depends_on:
+      minio:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      <<: *build
+      target: api
+    image: image-compressor-api
+    environment:
+      <<: *backend
+      Redis__Configuration: redis:6379
+      Redis__Password: toor
+      AuthOptions__Lifetime: ${AUTH_LIFETIME_MINUTES:-60}
+      AuthOptions__SigningKey: ${AUTH_SIGNING_KEY:?Set AUTH_SIGNING_KEY in ImageCompressor/.env (see .env.example)}
+      AuthOptions__CookieKeyName: access_token
+      AuthOptions__HttpOnly: "true"
+      # Plain http on localhost; set AUTH_COOKIE_SECURE=true behind HTTPS.
+      AuthOptions__Secure: ${AUTH_COOKIE_SECURE:-false}
+      # Processing runs in the worker service.
+      Worker__Enabled: "false"
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    depends_on: &app-dependencies
+      migrator:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      <<: *build
+      target: worker
+    image: image-compressor-worker
+    environment:
+      <<: *backend
+      Worker__ConcurrentMessageLimit: ${WORKER_CONCURRENCY:-2}
+    depends_on: *app-dependencies
+    restart: unless-stopped

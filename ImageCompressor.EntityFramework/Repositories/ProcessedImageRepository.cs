@@ -1,4 +1,4 @@
-using ImageCompressor.EntityFramework.DAO;
+﻿using ImageCompressor.EntityFramework.DAO;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.Exceptions;
 using Microsoft.EntityFrameworkCore;
@@ -7,8 +7,15 @@ namespace ImageCompressor.EntityFramework.Repositories;
 
 public interface IProcessedImageRepository
 {
-    /// <summary>Creates a record in <see cref="ImageProcessingStatus.Pending"/> state.</summary>
-    Task<ProcessedImage> CreateProcessedImage(ProcessedImageData data, CancellationToken ct = default);
+    /// <summary>
+    /// Creates a record in <see cref="ImageProcessingStatus.Pending"/> state and calls <paramref name="enqueue"/>
+    /// with it (its id is already assigned) in the same transaction. Whatever <paramref name="enqueue"/> adds to the
+    /// context, e.g. a command sent through the outbox, is committed together with the record or not at all.
+    /// </summary>
+    Task<ProcessedImage> CreateProcessedImage(
+        ProcessedImageData data,
+        Func<ProcessedImage, CancellationToken, Task> enqueue,
+        CancellationToken ct = default);
 
     /// <summary>Returns the image only if it belongs to <paramref name="userId"/>, otherwise throws 404.</summary>
     Task<ProcessedImage> GetProcessedImage(uint id, uint userId, CancellationToken ct = default);
@@ -40,7 +47,10 @@ internal class ProcessedImageRepository(ApplicationContext context) : IProcessed
 {
     private const int MaxErrorMessageLength = 1000;
 
-    public async Task<ProcessedImage> CreateProcessedImage(ProcessedImageData data, CancellationToken ct = default)
+    public async Task<ProcessedImage> CreateProcessedImage(
+        ProcessedImageData data,
+        Func<ProcessedImage, CancellationToken, Task> enqueue,
+        CancellationToken ct = default)
     {
         var image = new ProcessedImage
         {
@@ -55,8 +65,13 @@ internal class ProcessedImageRepository(ApplicationContext context) : IProcessed
             CreatedAt = DateTime.UtcNow,
             UserId = data.UserId
         };
+
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
         context.ProcessedImages.Add(image);
+        await context.SaveChangesAsync(ct); // assigns ProcessedImageId
+        await enqueue(image, ct);
         await context.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return image;
     }
 

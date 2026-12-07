@@ -1,8 +1,9 @@
-using ImageCompressor.Authorization.Options;
+﻿using ImageCompressor.Authorization.Options;
 using ImageCompressor.Authorization;
 using ImageCompressor.Consumers;
 using ImageCompressor.Core;
 using ImageCompressor.EntityFramework;
+using ImageCompressor.EntityFramework.Outbox;
 using ImageCompressor.Exceptions;
 using ImageCompressor.Hubs;
 using ImageCompressor.Messaging;
@@ -91,6 +92,8 @@ builder.Services.AddMessaging(
     builder.Configuration,
     x =>
     {
+        // ProcessImage commands from uploads go through the transactional outbox.
+        x.AddImageOutbox();
         x.AddConsumer<ImageStatusChangedConsumer>().ExcludeFromConfigureEndpoints();
         if (processingEnabled)
         {
@@ -140,6 +143,8 @@ app.MapWhen(context => !context.Request.Path.StartsWithSegments("/api")
     appBuilder.Run(async context =>
     {
         context.Response.StatusCode = 200;
+        // SendFileAsync does not set it; without it browsers have to sniff the type.
+        context.Response.ContentType = "text/html; charset=utf-8";
         await context.Response.SendFileAsync("wwwroot/index.html");
     });
 });
@@ -147,3 +152,6 @@ app.MapWhen(context => !context.Request.Path.StartsWithSegments("/api")
 app.MapControllers();
 app.MapHub<ImageHub>(ImageHub.Path);
 app.Run();
+
+// Lets integration tests start the real app with WebApplicationFactory<Program>.
+public partial class Program;

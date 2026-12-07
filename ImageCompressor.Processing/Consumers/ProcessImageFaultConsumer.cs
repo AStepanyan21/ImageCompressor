@@ -6,17 +6,35 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageCompressor.Processing.Consumers;
 
-/// <summary>Marks an image as failed when <see cref="ProcessImageConsumer"/> gave up after all retries.</summary>
+/// <summary>
+/// Marks an image as failed when a step of the pipeline gave up after all retries, and tells the owner in the same
+/// transaction (see <see cref="OutboxConsumerDefinition{TConsumer}"/>).
+/// </summary>
 internal class ProcessImageFaultConsumer(
     IProcessedImageRepository repository,
-    ILogger<ProcessImageFaultConsumer> logger) : IConsumer<Fault<ProcessImage>>
+    ILogger<ProcessImageFaultConsumer> logger) :
+    IConsumer<Fault<ProcessImage>>,
+    IConsumer<Fault<RunImageProcessing>>,
+    IConsumer<Fault<ImageProcessed>>,
+    IConsumer<Fault<ImageProcessingFailed>>
 {
     public const string ErrorMessage = "Internal error while processing the image";
 
-    public async Task Consume(ConsumeContext<Fault<ProcessImage>> context)
+    public Task Consume(ConsumeContext<Fault<ProcessImage>> context) =>
+        MarkFailed(context, context.Message.Message.ImageId);
+
+    public Task Consume(ConsumeContext<Fault<RunImageProcessing>> context) =>
+        MarkFailed(context, context.Message.Message.ImageId);
+
+    public Task Consume(ConsumeContext<Fault<ImageProcessed>> context) =>
+        MarkFailed(context, context.Message.Message.ImageId);
+
+    public Task Consume(ConsumeContext<Fault<ImageProcessingFailed>> context) =>
+        MarkFailed(context, context.Message.Message.ImageId);
+
+    private async Task MarkFailed<T>(ConsumeContext<Fault<T>> context, uint imageId) where T : class
     {
-        var imageId = context.Message.Message.ImageId;
-        logger.LogError("Processing of image {ImageId} failed after retries: {Exceptions}", imageId,
+        logger.LogError("{Step} of image {ImageId} failed after retries: {Exceptions}", typeof(T).Name, imageId,
             string.Join("; ", context.Message.Exceptions.Select(e => $"{e.ExceptionType}: {e.Message}")));
 
         var image = await repository.FindProcessedImage(imageId, context.CancellationToken);
@@ -25,7 +43,11 @@ internal class ProcessImageFaultConsumer(
 
         if (await repository.MarkFailed(imageId, ErrorMessage, context.CancellationToken))
         {
-            await context.Publish(new ImageStatusChanged(imageId, image.UserId, nameof(ImageProcessingStatus.Failed)));
+            await context.Publish(
+                new ImageStatusChanged(imageId, image.UserId, nameof(ImageProcessingStatus.Failed)),
+                context.CancellationToken);
         }
     }
 }
+
+internal class ProcessImageFaultConsumerDefinition : OutboxConsumerDefinition<ProcessImageFaultConsumer>;

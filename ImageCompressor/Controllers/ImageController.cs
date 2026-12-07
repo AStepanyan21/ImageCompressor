@@ -1,4 +1,4 @@
-using ImageCompressor.Core.Services;
+﻿using ImageCompressor.Core.Services;
 using ImageCompressor.EntityFramework.DAO;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
@@ -31,8 +31,6 @@ public class ImageController(
     private const long MaxUploadRequestSize = ImageLimits.MaxFileSize + 1024 * 1024;
 
     private const string FileTooLargeMessage = "File is too large: maximum size is 4 GB";
-
-    private static readonly TimeSpan QueueSendTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>History of the current user, newest first.</summary>
     /// <param name="operation">"compress" or "convert"; all operations when omitted.</param>
@@ -196,6 +194,8 @@ public class ImageController(
         ProcessedImage image;
         try
         {
+            // The record and its ProcessImage command are committed together (transactional outbox):
+            // the command reaches RabbitMQ even if the broker is down right now, and never without the record.
             image = await processedImageRepository.CreateProcessedImage(new ProcessedImageData
             {
                 Operation = operation,
@@ -206,7 +206,7 @@ public class ImageController(
                 Quality = quality,
                 TargetFormat = targetFormat?.ToName(),
                 UserId = userId
-            }, ct);
+            }, QueueProcessing, ct);
         }
         catch
         {
@@ -214,27 +214,17 @@ public class ImageController(
             throw;
         }
 
-        await QueueProcessing(image);
-
         return AcceptedAtAction(nameof(GetProcessedImage), new { id = image.ProcessedImageId }, image.ToResponse());
     }
 
-    private async Task QueueProcessing(ProcessedImage image)
+    /// <summary>
+    /// The request-scoped <see cref="ISendEndpointProvider"/> is the bus outbox: this only adds an
+    /// <c>OutboxMessage</c> row to the request's DbContext, it does not talk to RabbitMQ.
+    /// </summary>
+    private async Task QueueProcessing(ProcessedImage image, CancellationToken ct)
     {
-        try
-        {
-            using var timeout = new CancellationTokenSource(QueueSendTimeout);
-            var endpoint = await sendEndpointProvider.GetSendEndpoint(QueueNames.ProcessImageAddress);
-            await endpoint.Send(new ProcessImage(image.ProcessedImageId), timeout.Token);
-        }
-        catch (Exception ex)
-        {
-            // Not tied to the request token: the record must not stay "Pending" forever.
-            logger.LogError(ex, "Failed to queue image {ImageId} for processing", image.ProcessedImageId);
-            await processedImageRepository.MarkFailed(
-                image.ProcessedImageId, "Image processing service is unavailable", CancellationToken.None);
-            throw new BaseExceptions("Image processing service is unavailable, try again later", 503);
-        }
+        var endpoint = await sendEndpointProvider.GetSendEndpoint(QueueNames.ProcessImageAddress);
+        await endpoint.Send(new ProcessImage(image.ProcessedImageId), ct);
     }
 
     private async Task<IActionResult> StreamFromStorage(
