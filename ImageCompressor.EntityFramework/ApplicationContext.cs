@@ -1,4 +1,5 @@
 ﻿using ImageCompressor.EntityFramework.Models;
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 
 namespace ImageCompressor.EntityFramework;
@@ -28,5 +29,11 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options): D
         modelBuilder.Entity<User>()
             .HasIndex(u => u.Username)
             .IsUnique();
+
+        // MassTransit transactional outbox: messages are stored in the same transaction as the data changes
+        // and delivered to RabbitMQ afterwards (see OutboxExtensions).
+        modelBuilder.AddInboxStateEntity();
+        modelBuilder.AddOutboxMessageEntity();
+        modelBuilder.AddOutboxStateEntity();
     }
 }

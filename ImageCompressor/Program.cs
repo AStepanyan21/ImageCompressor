@@ -1,8 +1,9 @@
-using ImageCompressor.Authorization.Options;
+﻿using ImageCompressor.Authorization.Options;
 using ImageCompressor.Authorization;
 using ImageCompressor.Consumers;
 using ImageCompressor.Core;
 using ImageCompressor.EntityFramework;
+using ImageCompressor.EntityFramework.Outbox;
 using ImageCompressor.Exceptions;
 using ImageCompressor.Hubs;
 using ImageCompressor.Messaging;
@@ -91,6 +92,8 @@ builder.Services.AddMessaging(
     builder.Configuration,
     x =>
     {
+        // ProcessImage commands from uploads go through the transactional outbox.
+        x.AddImageOutbox();
         x.AddConsumer<ImageStatusChangedConsumer>().ExcludeFromConfigureEndpoints();
         if (processingEnabled)
         {

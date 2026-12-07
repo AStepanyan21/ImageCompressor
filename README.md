@@ -89,7 +89,9 @@ flowchart LR
     end
 
     subgraph Worker["Processing consumer<br/>(in the API or ImageCompressor.Worker)"]
-        CompC["ProcessImageConsumer"]
+        StartC["Start step<br/>(outbox)"]
+        CompC["ProcessImageConsumer<br/>(heavy work)"]
+        FinishC["Finish step<br/>(outbox)"]
         Comp["ImageCompressionService<br/>(Magick.NET)"]
     end
 
@@ -105,12 +107,18 @@ flowchart LR
     Auth --> RD
     Img --> PG
     Img --> S3
-    Img -- "ProcessImage" --> MQ
+    Img -- "ProcessImage<br/>(outbox)" --> MQ
+    MQ --> StartC
+    StartC --> PG
+    StartC -- "RunImageProcessing" --> MQ
     MQ --> CompC
     CompC --> Comp
     CompC --> S3
-    CompC --> PG
-    CompC -- "ImageStatusChanged" --> MQ
+    CompC -- "ImageProcessed" --> MQ
+    MQ --> FinishC
+    FinishC --> PG
+    StartC -- "ImageStatusChanged" --> MQ
+    FinishC -- "ImageStatusChanged" --> MQ
     MQ --> StatusC
     StatusC --> Hub
 ```
@@ -119,9 +127,11 @@ flowchart LR
 
 1. The SPA sends the file and the quality to `POST /api/image/compress`, or the file, the target format and (for lossy formats) the quality to `POST /api/image/convert`.
 2. The API checks the session cookie (the JWT carries a session id, the session lives in Redis) and reads only the image header to reject non-images and images over 100 MP right away.
-3. The original is streamed to S3 under `originals/{userId}/{guid}.{ext}`, a `Pending` record with its operation (`Compress` or `Convert`) is saved, and a `ProcessImage` command is sent to the `process-image` queue. The API answers **202 Accepted**.
-4. The consumer downloads the original to a temp file, applies EXIF orientation, strips metadata, compresses or converts it and uploads the result to `compressed/` or `converted/{userId}/{guid}.{ext}`. The record becomes `Completed` (or `Failed` with a reason).
-5. The consumer publishes `ImageStatusChanged`; every API instance receives it and pushes the updated image to the owner's browser through SignalR.
+3. The original is streamed to S3 under `originals/{userId}/{guid}.{ext}`, a `Pending` record with its operation (`Compress` or `Convert`) and a `ProcessImage` command are saved in **one transaction** (transactional outbox), and the API answers **202 Accepted**. The command reaches the `process-image` queue right after, or as soon as RabbitMQ is back.
+4. The start step marks the image `Processing` and queues the heavy work.
+5. The worker downloads the original to a temp file, applies EXIF orientation, strips metadata, compresses or converts it and uploads the result to `compressed/` or `converted/{userId}/{guid}.{ext}`. This step can take minutes, so it runs outside any database transaction.
+6. The finish step marks the record `Completed` (or `Failed` with a reason).
+7. The start and finish steps publish `ImageStatusChanged` in the same transaction as the status change, so the browser never misses an update. Every API instance receives it and pushes the updated image to the owner's browser through SignalR.
 
 The SPA always calls the API with **relative** `/api/...` URLs. In development Vite proxies them to the API. In production the API serves the built SPA from `wwwroot`. Because the SPA and the API share one origin, the `SameSite=Strict` auth cookie works without any CORS setup.
 
@@ -257,7 +267,7 @@ All errors share one shape: `{ "message": "..." }`. Endpoints marked 🔒 requir
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `POST` | `/api/image/compress` 🔒 | `multipart/form-data` with a `file` (up to 4 GB) and an optional `quality` (1–100, default `75`). Keeps the format. Returns `202` with the record in `Pending` state · `400` not an image / too many pixels · `413` too large · `503` queue unavailable. |
+| `POST` | `/api/image/compress` 🔒 | `multipart/form-data` with a `file` (up to 4 GB) and an optional `quality` (1–100, default `75`). Keeps the format. Returns `202` with the record in `Pending` state · `400` not an image / too many pixels · `413` too large. Works while RabbitMQ is down: processing starts when it is back. |
 | `POST` | `/api/image/convert` 🔒 | `multipart/form-data` with a `file`, a required `format` (`jpeg`, `png`, `webp`, `avif`, `gif`, `bmp`, `tiff`) and an optional `quality` (JPEG/WebP/AVIF only, default `90`; other formats are lossless). Same responses as compress, plus `400` for a bad format or an image already in that format. |
 | `GET` | `/api/image?operation=compress\|convert` 🔒 | Lists the current user's images of one operation (all without `operation`), newest first. |
 | `GET` | `/api/image/{id}` 🔒 | One image record (status, sizes, URLs). |
@@ -367,7 +377,7 @@ cd ClientApp && npm test && npm run lint
 The same checks run in GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every pull request into `main`: the **Backend** job builds the solution and runs the xUnit tests, the **Frontend** job runs lint, Vitest and the production build. A pull request is merged only when both are green.
 
 - **Backend:** compression and conversion for each format (including HEIC and AVIF), metadata stripping, pixel limit, quality validation, broken and empty files, the processing consumer (compression, lossy and lossless conversion, bad input, deleted images, redelivery, retries), fault handling, response mapping, the upload size filter, password hashing and the auth service.
-- **Integration (real API + containers):** registration, login, logout and session revocation, cookie flags, compression and conversion through the queue up to the finished file, validation errors, history and its filter, access to other users' images, the 409 before completion, deletion of the record and both S3 objects, and SignalR updates.
+- **Integration (real API + containers):** registration, login, logout and session revocation, cookie flags, compression and conversion through the queue up to the finished file, validation errors, history and its filter, access to other users' images, the 409 before completion, deletion of the record and both S3 objects, SignalR updates, and the transactional outbox (an upload is accepted while RabbitMQ is down; status steps go through the consumer outbox).
 - **Frontend:** the API client, login and registration forms, route guards, the compression and conversion pages with live status updates and polling, format and quality selection, separate histories, the 4 GB check, deletion, the before/after slider (mouse and keyboard), the image viewer and language switching.
 
 ## Project structure
@@ -417,7 +427,7 @@ ImageCompressor/
 - [x] Compression and conversion as separate tools with their own histories
 - [x] Packages aligned with .NET 9 (EF Core 9, Npgsql 9)
 - [x] Controller and integration tests
-- [ ] Transactional outbox for queuing (today a failed send marks the image as failed)
+- [x] Transactional outbox for queuing and status events
 - [ ] Upload progress bar for large files
 - [ ] Align the API Dockerfile with .NET 9, add a worker image and containerize the whole app
 - [ ] Zoom in the before/after slider for close inspection

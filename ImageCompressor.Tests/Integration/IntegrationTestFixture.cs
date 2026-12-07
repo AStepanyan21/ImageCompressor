@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Testcontainers.PostgreSql;
 using Testcontainers.RabbitMq;
 using Testcontainers.Redis;
@@ -52,6 +53,7 @@ public sealed class IntegrationTestFixture : IAsyncLifetime
 
     private ApiFactory? _factory;
     private AmazonS3Client? _s3;
+    private Dictionary<string, string?> _settings = [];
 
     public WebApplicationFactory<Program> Factory =>
         _factory ?? throw new InvalidOperationException("Fixture is not initialized");
@@ -76,7 +78,7 @@ public sealed class IntegrationTestFixture : IAsyncLifetime
         });
         await _s3.PutBucketAsync(BucketName);
 
-        _factory = new ApiFactory(new Dictionary<string, string?>
+        _settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:ImageCompressorDb"] = _postgres.GetConnectionString(),
             ["Redis:Configuration"] = _redis.GetConnectionString(),
@@ -99,10 +101,40 @@ public sealed class IntegrationTestFixture : IAsyncLifetime
             ["RabbitMq:Password"] = "image_compressor_password",
             ["Worker:Enabled"] = "true",
             ["Logging:LogLevel:Default"] = "Warning",
-        });
+        };
 
-        await using var scope = _factory.Services.CreateAsyncScope();
+        _factory = await StartApiAsync(_settings);
+    }
+
+    /// <summary>
+    /// Starts another instance of the API with some settings replaced, e.g. an unreachable broker.
+    /// Pass <paramref name="database"/> to give it its own (migrated) database, so the main instance's
+    /// outbox delivery service does not touch its rows. The caller disposes it.
+    /// </summary>
+    public async Task<WebApplicationFactory<Program>> StartApiAsync(
+        IReadOnlyDictionary<string, string?> overrides,
+        string? database = null)
+    {
+        var settings = new Dictionary<string, string?>(_settings);
+        foreach (var (key, value) in overrides)
+            settings[key] = value;
+        if (database is not null)
+        {
+            settings["ConnectionStrings:ImageCompressorDb"] = new NpgsqlConnectionStringBuilder(_postgres.GetConnectionString())
+            {
+                Database = database
+            }.ConnectionString;
+        }
+
+        return await StartApiAsync(settings);
+    }
+
+    private static async Task<ApiFactory> StartApiAsync(Dictionary<string, string?> settings)
+    {
+        var factory = new ApiFactory(settings);
+        await using var scope = factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<ApplicationContext>().Database.MigrateAsync();
+        return factory;
     }
 
     public async Task DisposeAsync()
@@ -119,16 +151,16 @@ public sealed class IntegrationTestFixture : IAsyncLifetime
     }
 
     /// <summary>A client without a session. Cookies are not stored automatically, so every test controls them.</summary>
-    public HttpClient CreateClient() =>
-        Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
+    public HttpClient CreateClient(WebApplicationFactory<Program>? api = null) =>
+        (api ?? Factory).CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
 
     /// <summary>Registers a new user and returns a client that sends its session cookie.</summary>
-    public async Task<TestUser> CreateUserAsync()
+    public async Task<TestUser> CreateUserAsync(WebApplicationFactory<Program>? api = null)
     {
         var username = $"user-{Guid.NewGuid():N}"[..24];
         const string password = "Integration-pass-123";
 
-        var client = CreateClient();
+        var client = CreateClient(api);
         var response = await client.PostAsJsonAsync("/api/auth/register",
             new { username, password, confirmPassword = password });
         response.EnsureSuccessStatusCode();
@@ -140,10 +172,10 @@ public sealed class IntegrationTestFixture : IAsyncLifetime
         return new TestUser(client, username, password, cookie);
     }
 
-    /// <summary>Runs a query against the database the API uses.</summary>
-    public async Task<T> QueryDbAsync<T>(Func<ApplicationContext, Task<T>> query)
+    /// <summary>Runs a query against the database the API (by default the main instance) uses.</summary>
+    public async Task<T> QueryDbAsync<T>(Func<ApplicationContext, Task<T>> query, WebApplicationFactory<Program>? api = null)
     {
-        await using var scope = Factory.Services.CreateAsyncScope();
+        await using var scope = (api ?? Factory).Services.CreateAsyncScope();
         return await query(scope.ServiceProvider.GetRequiredService<ApplicationContext>());
     }
 

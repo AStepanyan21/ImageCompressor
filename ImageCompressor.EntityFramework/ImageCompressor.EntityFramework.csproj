@@ -15,6 +15,8 @@
         <!-- Npgsql 9.0.4 depends on Relational 9.0.1: pin it to the EF Core version to avoid a mixed EF runtime. -->
         <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="9.0.23"/>
         <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="9.0.4"/>
+        <!-- Transactional outbox tables and registration (8.x: v9 needs a commercial license). -->
+        <PackageReference Include="MassTransit.EntityFrameworkCore" Version="8.5.12"/>
         <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="9.0.23"/>
     </ItemGroup>
 

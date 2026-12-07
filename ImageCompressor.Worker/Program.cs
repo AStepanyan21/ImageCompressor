@@ -1,4 +1,5 @@
 using ImageCompressor.EntityFramework;
+using ImageCompressor.EntityFramework.Outbox;
 using ImageCompressor.Messaging;
 using ImageCompressor.Processing;
 using ImageCompressor.Storage;
@@ -12,6 +13,10 @@ builder.Services.Configure<AwsOptions>(builder.Configuration.GetSection("AwsOpti
 builder.Services.AddDatabase(builder.Configuration.GetConnectionString("ImageCompressorDb")!);
 builder.Services.AddAwsStorage();
 builder.Services.AddImageProcessing(builder.Configuration);
-builder.Services.AddMessaging(builder.Configuration, x => x.AddImageProcessingConsumers());
+builder.Services.AddMessaging(builder.Configuration, x =>
+{
+    x.AddImageOutbox();
+    x.AddImageProcessingConsumers();
+});
 
 builder.Build().Run();

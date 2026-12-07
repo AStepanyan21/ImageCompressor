@@ -24,11 +24,16 @@ public static class ServiceExtensions
         return services;
     }
 
-    /// <summary>Adds the image processing consumers to the bus; use inside <c>AddMessaging</c>.</summary>
+    /// <summary>
+    /// Adds the image processing pipeline (see <see cref="ImageCompressor.Messaging.Contracts.QueueNames"/>) to the
+    /// bus; use inside <c>AddMessaging</c> together with <c>AddImageOutbox</c>, which its status steps need.
+    /// </summary>
     public static IBusRegistrationConfigurator AddImageProcessingConsumers(this IBusRegistrationConfigurator x)
     {
+        x.AddConsumer<StartImageProcessingConsumer>(typeof(StartImageProcessingConsumerDefinition));
         x.AddConsumer<ProcessImageConsumer>(typeof(ProcessImageConsumerDefinition));
-        x.AddConsumer<ProcessImageFaultConsumer>();
+        x.AddConsumer<FinishImageProcessingConsumer>(typeof(FinishImageProcessingConsumerDefinition));
+        x.AddConsumer<ProcessImageFaultConsumer>(typeof(ProcessImageFaultConsumerDefinition));
         return x;
     }
 }

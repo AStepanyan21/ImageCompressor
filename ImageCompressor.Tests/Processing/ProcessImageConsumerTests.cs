@@ -1,18 +1,17 @@
 using ImageCompressor.Core.Services;
-using ImageCompressor.EntityFramework.DAO;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Messaging.Contracts;
 using ImageCompressor.Processing.Consumers;
 using ImageCompressor.Processing.Options;
 using ImageCompressor.Storage.Interfaces;
-using MassTransit;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using ImageMagick;
 
 namespace ImageCompressor.Tests.Processing;
 
+/// <summary>The heavy step: it never changes the status itself, it reports to the finish step.</summary>
 public class ProcessImageConsumerTests
 {
     private const uint ImageId = 42;
@@ -21,18 +20,14 @@ public class ProcessImageConsumerTests
 
     private readonly Mock<IProcessedImageRepository> _repository = new();
     private readonly Mock<IStorageService> _storage = new();
-    private readonly Mock<ConsumeContext<ProcessImage>> _context = new();
-    private readonly List<ImageStatusChanged> _published = [];
+    private readonly ConsumerTestContext<RunImageProcessing> _context = new(new RunImageProcessing(ImageId));
     private readonly List<(string Key, byte[] Data, string ContentType)> _uploaded = [];
 
     public ProcessImageConsumerTests()
     {
-        _context.SetupGet(c => c.Message).Returns(new ProcessImage(ImageId));
-        _context.SetupGet(c => c.CancellationToken).Returns(CancellationToken.None);
-        _context
-            .Setup(c => c.Publish(It.IsAny<ImageStatusChanged>(), It.IsAny<CancellationToken>()))
-            .Callback<ImageStatusChanged, CancellationToken>((message, _) => _published.Add(message))
-            .Returns(Task.CompletedTask);
+        _context.CaptureSend<ImageProcessed>();
+        _context.CaptureSend<ImageProcessingFailed>();
+        _context.CapturePublish<ImageStatusChanged>();
 
         _storage
             .Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -43,10 +38,6 @@ public class ProcessImageConsumerTests
                 _uploaded.Add((key, copy.ToArray(), contentType));
             })
             .Returns(Task.CompletedTask);
-
-        _repository.Setup(r => r.TryStartProcessing(ImageId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        _repository.Setup(r => r.MarkCompleted(ImageId, It.IsAny<CompletedImageData>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        _repository.Setup(r => r.MarkFailed(ImageId, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
     }
 
     private ProcessImageConsumer CreateConsumer() => new(
@@ -60,7 +51,8 @@ public class ProcessImageConsumerTests
         ImageOperation operation = ImageOperation.Compress,
         string? targetFormat = null,
         int? quality = 50,
-        string? originalKey = OriginalKey)
+        string? originalKey = OriginalKey,
+        ImageProcessingStatus status = ImageProcessingStatus.Processing)
     {
         _repository.Setup(r => r.FindProcessedImage(ImageId, It.IsAny<CancellationToken>())).ReturnsAsync(new ProcessedImage
         {
@@ -71,7 +63,7 @@ public class ProcessImageConsumerTests
             OriginalFileName = "cat.png",
             Quality = quality,
             TargetFormat = targetFormat,
-            Status = ImageProcessingStatus.Pending
+            Status = status
         });
     }
 
@@ -91,10 +83,16 @@ public class ProcessImageConsumerTests
         return image.ToByteArray(MagickFormat.Png);
     }
 
-    private string[] PublishedStatuses() => _published.Select(p => p.Status).ToArray();
+    /// <summary>Status changes and events belong to the outbox steps, never to this long-running consumer.</summary>
+    private void VerifyNoStatusChangeOrEvent()
+    {
+        _repository.Verify(r => r.FindProcessedImage(ImageId, It.IsAny<CancellationToken>()), Times.Once);
+        _repository.VerifyNoOtherCalls();
+        Assert.Empty(_context.Published);
+    }
 
     [Fact]
-    public async Task Consume_CompressesUploadsAndCompletes()
+    public async Task Consume_CompressesUploads_AndReportsTheResult()
     {
         SetupImage();
         SetupOriginal(NoisyPng());
@@ -105,11 +103,11 @@ public class ProcessImageConsumerTests
         Assert.StartsWith($"compressed/{UserId}/", upload.Key);
         Assert.EndsWith(".png", upload.Key);
         Assert.Equal("image/png", upload.ContentType);
-        _repository.Verify(r => r.MarkCompleted(ImageId, It.Is<CompletedImageData>(d =>
-            d.ResultStorageKey == upload.Key && d.ResultContentType == "image/png" && d.ResultSize == upload.Data.Length),
-            It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Equal(["Processing", "Completed"], PublishedStatuses());
-        Assert.All(_published, p => Assert.Equal(UserId, p.UserId));
+
+        var (address, message) = Assert.Single(_context.Sent);
+        Assert.Equal(QueueNames.FinishImageProcessingAddress, address);
+        Assert.Equal(new ImageProcessed(ImageId, upload.Key, "image/png", upload.Data.Length), message);
+        VerifyNoStatusChangeOrEvent();
     }
 
     [Fact]
@@ -124,30 +122,42 @@ public class ProcessImageConsumerTests
         Assert.StartsWith($"converted/{UserId}/", upload.Key);
         Assert.EndsWith(".webp", upload.Key);
         Assert.Equal("image/webp", upload.ContentType);
+        Assert.IsType<ImageProcessed>(Assert.Single(_context.Sent).Message);
     }
 
     [Fact]
-    public async Task Consume_InvalidImage_MarksFailedWithoutRetry()
+    public async Task Consume_InvalidImage_ReportsFailureWithoutRetry()
     {
         SetupImage();
         SetupOriginal([1, 2, 3, 4]);
 
         await CreateConsumer().Consume(_context.Object);
 
-        _repository.Verify(r => r.MarkFailed(ImageId, "File is not a supported image", It.IsAny<CancellationToken>()), Times.Once);
         Assert.Empty(_uploaded);
-        Assert.Equal(["Processing", "Failed"], PublishedStatuses());
+        Assert.Equal(new ImageProcessingFailed(ImageId, "File is not a supported image"), Assert.Single(_context.Sent).Message);
+        VerifyNoStatusChangeOrEvent();
     }
 
     [Fact]
-    public async Task Consume_MissingOriginal_MarksFailed()
+    public async Task Consume_MissingOriginal_ReportsFailure()
     {
         SetupImage();
         _storage.Setup(s => s.DownloadAsync(OriginalKey, It.IsAny<CancellationToken>())).ReturnsAsync((StoredObject?)null);
 
         await CreateConsumer().Consume(_context.Object);
 
-        _repository.Verify(r => r.MarkFailed(ImageId, "Original file is missing", It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(new ImageProcessingFailed(ImageId, "Original file is missing"), Assert.Single(_context.Sent).Message);
+    }
+
+    [Fact]
+    public async Task Consume_RecordWithoutOriginal_ReportsFailure()
+    {
+        SetupImage(originalKey: null);
+
+        await CreateConsumer().Consume(_context.Object);
+
+        Assert.Equal(new ImageProcessingFailed(ImageId, "Original file is missing"), Assert.Single(_context.Sent).Message);
+        _storage.Verify(s => s.DownloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -157,34 +167,34 @@ public class ProcessImageConsumerTests
 
         await CreateConsumer().Consume(_context.Object);
 
-        _repository.Verify(r => r.TryStartProcessing(It.IsAny<uint>(), It.IsAny<CancellationToken>()), Times.Never);
-        Assert.Empty(_published);
+        Assert.Empty(_context.Sent);
+        _storage.VerifyNoOtherCalls();
     }
 
-    [Fact]
-    public async Task Consume_AlreadyFinished_SkipsRedeliveredMessage()
+    [Theory]
+    [InlineData(ImageProcessingStatus.Completed)]
+    [InlineData(ImageProcessingStatus.Failed)]
+    public async Task Consume_AlreadyFinished_SkipsRedeliveredMessage(ImageProcessingStatus status)
     {
-        SetupImage();
-        _repository.Setup(r => r.TryStartProcessing(ImageId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        SetupImage(status: status);
 
         await CreateConsumer().Consume(_context.Object);
 
         _storage.Verify(s => s.DownloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        Assert.Empty(_published);
+        Assert.Empty(_context.Sent);
     }
 
     [Fact]
-    public async Task Consume_DeletedDuringProcessing_RemovesUploadedResult()
+    public async Task Consume_ReportCannotBeSent_RemovesUploadedResultAndRethrowsForRetry()
     {
         SetupImage();
         SetupOriginal(NoisyPng());
-        _repository.Setup(r => r.MarkCompleted(ImageId, It.IsAny<CompletedImageData>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _context.SendError = new InvalidOperationException("broker down");
 
-        await CreateConsumer().Consume(_context.Object);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateConsumer().Consume(_context.Object));
 
         var upload = Assert.Single(_uploaded);
         _storage.Verify(s => s.DeleteAsync(upload.Key, It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Equal(["Processing"], PublishedStatuses());
     }
 
     [Fact]
@@ -194,6 +204,7 @@ public class ProcessImageConsumerTests
         _storage.Setup(s => s.DownloadAsync(OriginalKey, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("S3 down"));
 
         await Assert.ThrowsAsync<IOException>(() => CreateConsumer().Consume(_context.Object));
-        _repository.Verify(r => r.MarkFailed(It.IsAny<uint>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        Assert.Empty(_context.Sent);
     }
 }
