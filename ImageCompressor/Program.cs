@@ -143,6 +143,8 @@ app.MapWhen(context => !context.Request.Path.StartsWithSegments("/api")
     appBuilder.Run(async context =>
     {
         context.Response.StatusCode = 200;
+        // SendFileAsync does not set it; without it browsers have to sniff the type.
+        context.Response.ContentType = "text/html; charset=utf-8";
         await context.Response.SendFileAsync("wwwroot/index.html");
     });
 });

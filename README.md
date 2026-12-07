@@ -216,6 +216,30 @@ cd ClientApp && npm run build
 
 This builds the SPA into `ImageCompressor/wwwroot`. The API then serves it together with `/api` from a single origin.
 
+### Run everything in Docker
+
+No .NET SDK or Node.js needed, only Docker. One [Dockerfile](ImageCompressor/Dockerfile) builds three images: `api` (the API with the built SPA), `worker` (image processing) and `migrator` (an EF Core migrations bundle).
+
+```bash
+cp ImageCompressor/.env.example ImageCompressor/.env
+```
+
+Set `AUTH_SIGNING_KEY` in `ImageCompressor/.env` to a random string of at least 32 characters (for example the output of `openssl rand -base64 32`), then:
+
+```bash
+docker compose -f ImageCompressor/docker-compose.yml -f ImageCompressor/docker-compose.app.yml up -d --build
+```
+
+Open **http://localhost:8080**. On start, `migrator` applies the migrations and `minio-init` creates the bucket; both run once and exit, then the `api` and the `worker` start. Processing runs only in the worker (scale it with `--scale worker=3`). The infrastructure services and their data volumes are the same as in local development, so stop the dev API (port 5114 is not used here) or the containers, not both setups at once.
+
+To stop:
+
+```bash
+docker compose -f ImageCompressor/docker-compose.yml -f ImageCompressor/docker-compose.app.yml down
+```
+
+Other settings (port, cookie `Secure` flag behind HTTPS, worker concurrency, credentials) are listed in [`.env.example`](ImageCompressor/.env.example).
+
 ## Configuration
 
 Development settings live in [`ImageCompressor/appsettings.Development.json`](ImageCompressor/appsettings.Development.json).
@@ -374,7 +398,7 @@ dotnet test ImageCompressor.sln --filter "Category!=Integration"
 cd ClientApp && npm test && npm run lint
 ```
 
-The same checks run in GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every pull request into `main`: the **Backend** job builds the solution and runs the xUnit tests, the **Frontend** job runs lint, Vitest and the production build. A pull request is merged only when both are green.
+The same checks run in GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every pull request into `main`: the **Backend** job builds the solution and runs the xUnit tests, the **Frontend** job runs lint, Vitest and the production build. The **Docker** job builds the three images. A pull request is merged only when all of them are green.
 
 - **Backend:** compression and conversion for each format (including HEIC and AVIF), metadata stripping, pixel limit, quality validation, broken and empty files, the processing consumer (compression, lossy and lossless conversion, bad input, deleted images, redelivery, retries), fault handling, response mapping, the upload size filter, password hashing and the auth service.
 - **Integration (real API + containers):** registration, login, logout and session revocation, cookie flags, compression and conversion through the queue up to the finished file, validation errors, history and its filter, access to other users' images, the 409 before completion, deletion of the record and both S3 objects, SignalR updates, and the transactional outbox (an upload is accepted while RabbitMQ is down; status steps go through the consumer outbox).
@@ -393,6 +417,8 @@ ImageCompressor/
 │       ├── realtime/                  # SignalR subscription hook
 │       └── services/api.ts            # Typed API client
 ├── ImageCompressor/                   # ASP.NET Core host: controllers, SignalR hub, config, Docker
+│   ├── Dockerfile                     # api, worker and migrator images
+│   ├── docker-compose.app.yml         # the whole app on top of docker-compose.yml
 │   ├── docker-compose.yml             # PostgreSQL, Redis, MinIO, RabbitMQ
 │   └── scripts/                       # dev.sh (one-command local run), minio-init.sh
 ├── ImageCompressor.Authorization/     # JWT cookie auth, Redis sessions, password hashing
@@ -428,6 +454,6 @@ ImageCompressor/
 - [x] Packages aligned with .NET 9 (EF Core 9, Npgsql 9)
 - [x] Controller and integration tests
 - [x] Transactional outbox for queuing and status events
+- [x] Docker images for the API, the worker and migrations, the whole app in Docker Compose
 - [ ] Upload progress bar for large files
-- [ ] Align the API Dockerfile with .NET 9, add a worker image and containerize the whole app
 - [ ] Zoom in the before/after slider for close inspection

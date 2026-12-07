@@ -45,7 +45,6 @@ Auth endpoints never return the JWT in the body; it is only set as an HttpOnly c
 - SDK selection is controlled by `global.json`, currently requesting .NET SDK `9.0.0` with roll-forward enabled.
 - Packages follow the target framework: Microsoft.* / EF Core 9.0.x, Npgsql EF 9.0.x (`Microsoft.EntityFrameworkCore.Relational` is pinned in `ImageCompressor.EntityFramework` because Npgsql depends on an older 9.0.x). Do not move Microsoft.* packages to 10.x/11.x while targeting `net9.0`.
 - `AWSSDK.S3` stays on 4.0.x: 4.1.x pulls `System.IO.Hashing` 11, which does not support `net9.0`. MassTransit stays on 8.x (v9 requires a commercial license). Swashbuckle stays on 9.x (10.x moves to Microsoft.OpenApi 2).
-- The Dockerfile currently uses .NET 8 images, which does not match the project target framework.
 - Main local HTTP profile: `http://localhost:5114`.
 - Swagger is enabled only in Development.
 
@@ -64,6 +63,14 @@ docker compose -f ImageCompressor/docker-compose.yml up -d
 ```
 
 The compose file defines PostgreSQL, Redis, MinIO and RabbitMQ (user `RABBITMQ_USER` / `RABBITMQ_PASSWORD`, default `image_compressor` / `image_compressor_password`, management UI on `http://localhost:15672`). MinIO root credentials come from `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` (default `minioadmin`), matching development app settings.
+
+The whole app in Docker (`ImageCompressor/Dockerfile` builds the targets `api` with the SPA built by a Node stage, `worker` and `migrator`, an EF Core migrations bundle; `ImageCompressor/docker-compose.app.yml` adds `migrator` and `minio-init`, which run once, then `api` on port 8080 with `Worker__Enabled=false` and `worker`). `AUTH_SIGNING_KEY` must be set in `ImageCompressor/.env` (see `.env.example`):
+
+```sh
+docker compose -f ImageCompressor/docker-compose.yml -f ImageCompressor/docker-compose.app.yml up -d --build
+```
+
+Keep the `COPY` list of project files in the Dockerfile in sync when adding a project, and keep app settings in `docker-compose.app.yml` in sync with new configuration sections. `docker-compose.yml` alone must keep working without `.env` (dev.sh uses it).
 
 After the containers are up, initialize MinIO (idempotent, safe to re-run; starts MinIO if it is not running):
 
@@ -230,7 +237,7 @@ For frontend changes run `npm test`, `npm run lint` and `npm run build` in `Clie
 
 Integration tests (`ImageCompressor.Tests/Integration/`, `[Trait("Category", "Integration")]`) need a running Docker daemon: `IntegrationTestFixture` starts PostgreSQL, Redis, MinIO (same image as compose) and RabbitMQ with Testcontainers once per run, applies the migrations, creates the bucket and runs the real API through `WebApplicationFactory<Program>` (environment `IntegrationTests`, settings passed with `UseSetting`, the API hosts the processing consumer). Tests isolate themselves by registering a new user (`fixture.CreateUserAsync()`), never by cleaning the database. Without Docker: `dotnet test ImageCompressor.sln --filter "Category!=Integration"`. New endpoints get integration tests there.
 
-CI: `.github/workflows/ci.yml` runs on every pull request into `main` (and on pushes to `main`). The `Backend` job restores, builds (Release) and runs `dotnet test`; the `Frontend` job runs `npm ci`, `npm run lint`, `npm test` and `npm run build` with Node 22. Both checks must be green before merging (make them required in the branch protection rule for `main`). Keep these commands in sync with the workflow when changing them.
+CI: `.github/workflows/ci.yml` runs on every pull request into `main` (and on pushes to `main`). The `Backend` job restores, builds (Release) and runs `dotnet test`; the `Frontend` job runs `npm ci`, `npm run lint`, `npm test` and `npm run build` with Node 22. The `Docker` job builds the `api`, `worker` and `migrator` images (not pushed). All checks must be green before merging (make them required in the branch protection rule for `main`). Keep these commands in sync with the workflow when changing them.
 
 For endpoint-level changes, also verify manually through Swagger or HTTP requests after starting dependencies and the API.
 
@@ -259,6 +266,4 @@ Then open `http://localhost:5173` (UI) or `http://localhost:5114/swagger` (API).
 
 These are known issues or incomplete areas. Do not tackle them unless relevant to the user request.
 
-- Align Docker images with `net9.0`.
-- Dockerfile for the worker; Magick.NET native libraries make images larger.
 - No upload progress in the SPA (uses `fetch`).
