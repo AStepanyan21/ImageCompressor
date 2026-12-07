@@ -68,7 +68,7 @@ A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC,
 | **Backend** | ASP.NET Core (.NET 9), JWT bearer auth (read from a cookie), Swagger |
 | **Image processing** | [Magick.NET](https://github.com/dlemstra/Magick.NET) (ImageMagick, Apache 2.0) for every format, including HEIC and AVIF |
 | **Messaging** | RabbitMQ 4 + [MassTransit](https://masstransit.io/) 8 (Apache-2.0), SignalR for browser notifications |
-| **Data** | PostgreSQL 17 + EF Core 8 (Npgsql) |
+| **Data** | PostgreSQL 17 + EF Core 9 (Npgsql) |
 | **Sessions** | Redis (`IDistributedCache`) |
 | **Storage** | MinIO / any S3-compatible storage (AWS SDK for .NET) |
 | **Tests** | xUnit + Moq on the backend, Vitest + jsdom on the frontend |
@@ -408,7 +408,8 @@ ImageCompressor/
 - [x] Background processing with RabbitMQ and live updates with SignalR
 - [x] Format conversion, HEIC/AVIF support, keeping originals
 - [x] Compression and conversion as separate tools with their own histories
-- [ ] Transactional outbox for queuing (needs EF Core 9; today a failed send marks the image as failed)
+- [x] Packages aligned with .NET 9 (EF Core 9, Npgsql 9)
+- [ ] Transactional outbox for queuing (today a failed send marks the image as failed)
 - [ ] Upload progress bar for large files
 - [ ] Align the API Dockerfile with .NET 9, add a worker image and containerize the whole app
 - [ ] Controller and integration tests

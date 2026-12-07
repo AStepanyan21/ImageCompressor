@@ -43,6 +43,8 @@ Auth endpoints never return the JWT in the body; it is only set as an HttpOnly c
 
 - Target framework: `net9.0`.
 - SDK selection is controlled by `global.json`, currently requesting .NET SDK `9.0.0` with roll-forward enabled.
+- Packages follow the target framework: Microsoft.* / EF Core 9.0.x, Npgsql EF 9.0.x (`Microsoft.EntityFrameworkCore.Relational` is pinned in `ImageCompressor.EntityFramework` because Npgsql depends on an older 9.0.x). Do not move Microsoft.* packages to 10.x/11.x while targeting `net9.0`.
+- `AWSSDK.S3` stays on 4.0.x: 4.1.x pulls `System.IO.Hashing` 11, which does not support `net9.0`. MassTransit stays on 8.x (v9 requires a commercial license). Swashbuckle stays on 9.x (10.x moves to Microsoft.OpenApi 2).
 - The Dockerfile currently uses .NET 8 images, which does not match the project target framework.
 - Main local HTTP profile: `http://localhost:5114`.
 - Swagger is enabled only in Development.
@@ -155,7 +157,7 @@ Flow: `ImageController.Compress`/`Convert` → `IdentifyAsync` (convert: reject 
 
 The API consumes `ImageStatusChanged` on a temporary per-instance queue (`ImageStatusChangedConsumer`) and sends the full DTO to `Clients.User(userId)` on `ImageHub`. User id = `ClaimTypes.NameIdentifier` added by `UserSessionMiddleware`. The SPA fallback route excludes `/hubs`.
 
-There is no transactional outbox: `MassTransit.EntityFrameworkCore` 8.x on net9 requires EF Core 9 while the solution uses EF Core 8. If sending fails the record is marked `Failed` and the API returns 503.
+There is no transactional outbox yet (planned with `MassTransit.EntityFrameworkCore` 8.x, now possible on EF Core 9). If sending fails the record is marked `Failed` and the API returns 503.
 
 ### Storage
 
@@ -246,8 +248,7 @@ Then open `http://localhost:5173` (UI) or `http://localhost:5114/swagger` (API).
 These are known issues or incomplete areas. Do not tackle them unless relevant to the user request.
 
 - Align Docker images with `net9.0`.
-- Align NuGet package versions with the target framework where appropriate.
 - Add controller/integration tests.
-- Transactional outbox for `ProcessImage` (requires upgrading EF Core/Npgsql to 9).
+- Transactional outbox for `ProcessImage` and the consumer's `ImageStatusChanged` events.
 - Dockerfile for the worker; Magick.NET native libraries make images larger.
 - No upload progress in the SPA (uses `fetch`).
