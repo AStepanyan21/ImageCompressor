@@ -18,7 +18,7 @@ The solution is split into several projects:
 - `ImageCompressor.EntityFramework/` - EF Core PostgreSQL context, entities, repositories, migrations.
 - `ImageCompressor.Models/` - request/response DTOs.
 - `ImageCompressor.Exceptions/` - shared exception type and exception middleware.
-- `ImageCompressor.Tests/` - xUnit tests for auth and compression.
+- `ImageCompressor.Tests/` - xUnit unit tests and integration tests (`Integration/`, real API + Testcontainers).
 - `ClientApp/` - React + Vite SPA (login, registration, `/compress` and `/convert` pages, each with its own history). Built into `ImageCompressor/wwwroot`.
 
 The public API surface is currently small:
@@ -218,6 +218,8 @@ dotnet test ImageCompressor.sln
 
 For frontend changes run `npm test`, `npm run lint` and `npm run build` in `ClientApp/`.
 
+Integration tests (`ImageCompressor.Tests/Integration/`, `[Trait("Category", "Integration")]`) need a running Docker daemon: `IntegrationTestFixture` starts PostgreSQL, Redis, MinIO (same image as compose) and RabbitMQ with Testcontainers once per run, applies the migrations, creates the bucket and runs the real API through `WebApplicationFactory<Program>` (environment `IntegrationTests`, settings passed with `UseSetting`, the API hosts the processing consumer). Tests isolate themselves by registering a new user (`fixture.CreateUserAsync()`), never by cleaning the database. Without Docker: `dotnet test ImageCompressor.sln --filter "Category!=Integration"`. New endpoints get integration tests there.
+
 CI: `.github/workflows/ci.yml` runs on every pull request into `main` (and on pushes to `main`). The `Backend` job restores, builds (Release) and runs `dotnet test`; the `Frontend` job runs `npm ci`, `npm run lint`, `npm test` and `npm run build` with Node 22. Both checks must be green before merging (make them required in the branch protection rule for `main`). Keep these commands in sync with the workflow when changing them.
 
 For endpoint-level changes, also verify manually through Swagger or HTTP requests after starting dependencies and the API.
@@ -248,7 +250,6 @@ Then open `http://localhost:5173` (UI) or `http://localhost:5114/swagger` (API).
 These are known issues or incomplete areas. Do not tackle them unless relevant to the user request.
 
 - Align Docker images with `net9.0`.
-- Add controller/integration tests.
 - Transactional outbox for `ProcessImage` and the consumer's `ImageStatusChanged` events.
 - Dockerfile for the worker; Magick.NET native libraries make images larger.
 - No upload progress in the SPA (uses `fetch`).

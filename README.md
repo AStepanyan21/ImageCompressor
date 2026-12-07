@@ -71,7 +71,7 @@ A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC,
 | **Data** | PostgreSQL 17 + EF Core 9 (Npgsql) |
 | **Sessions** | Redis (`IDistributedCache`) |
 | **Storage** | MinIO / any S3-compatible storage (AWS SDK for .NET) |
-| **Tests** | xUnit + Moq on the backend, Vitest + jsdom on the frontend |
+| **Tests** | xUnit + Moq, WebApplicationFactory + Testcontainers on the backend, Vitest + jsdom on the frontend |
 
 ## Architecture
 
@@ -354,6 +354,12 @@ Here is what that looks like on real images:
 dotnet test ImageCompressor.sln
 ```
 
+Integration tests start PostgreSQL, Redis, MinIO and RabbitMQ in Docker with [Testcontainers](https://dotnet.testcontainers.org/), so Docker must be running (the `docker-compose.yml` services are not needed and are not touched). Without Docker, run only the unit tests:
+
+```bash
+dotnet test ImageCompressor.sln --filter "Category!=Integration"
+```
+
 ```bash
 cd ClientApp && npm test && npm run lint
 ```
@@ -361,6 +367,7 @@ cd ClientApp && npm test && npm run lint
 The same checks run in GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every pull request into `main`: the **Backend** job builds the solution and runs the xUnit tests, the **Frontend** job runs lint, Vitest and the production build. A pull request is merged only when both are green.
 
 - **Backend:** compression and conversion for each format (including HEIC and AVIF), metadata stripping, pixel limit, quality validation, broken and empty files, the processing consumer (compression, lossy and lossless conversion, bad input, deleted images, redelivery, retries), fault handling, response mapping, the upload size filter, password hashing and the auth service.
+- **Integration (real API + containers):** registration, login, logout and session revocation, cookie flags, compression and conversion through the queue up to the finished file, validation errors, history and its filter, access to other users' images, the 409 before completion, deletion of the record and both S3 objects, and SignalR updates.
 - **Frontend:** the API client, login and registration forms, route guards, the compression and conversion pages with live status updates and polling, format and quality selection, separate histories, the 4 GB check, deletion, the before/after slider (mouse and keyboard), the image viewer and language switching.
 
 ## Project structure
@@ -409,8 +416,8 @@ ImageCompressor/
 - [x] Format conversion, HEIC/AVIF support, keeping originals
 - [x] Compression and conversion as separate tools with their own histories
 - [x] Packages aligned with .NET 9 (EF Core 9, Npgsql 9)
+- [x] Controller and integration tests
 - [ ] Transactional outbox for queuing (today a failed send marks the image as failed)
 - [ ] Upload progress bar for large files
 - [ ] Align the API Dockerfile with .NET 9, add a worker image and containerize the whole app
-- [ ] Controller and integration tests
 - [ ] Zoom in the before/after slider for close inspection

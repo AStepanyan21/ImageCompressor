@@ -36,6 +36,8 @@ jobs:
       - name: Build
         run: dotnet build ImageCompressor.sln --configuration Release --no-restore
 
+      # Includes the integration tests (Category=Integration): Testcontainers starts PostgreSQL, Redis,
+      # MinIO and RabbitMQ through the Docker daemon that ubuntu-latest runners provide.
       - name: Test
         run: >
           dotnet test ImageCompressor.sln --configuration Release --no-build

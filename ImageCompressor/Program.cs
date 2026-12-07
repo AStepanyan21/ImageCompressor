@@ -147,3 +147,6 @@ app.MapWhen(context => !context.Request.Path.StartsWithSegments("/api")
 app.MapControllers();
 app.MapHub<ImageHub>(ImageHub.Path);
 app.Run();
+
+// Lets integration tests start the real app with WebApplicationFactory<Program>.
+public partial class Program;
