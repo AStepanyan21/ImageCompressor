@@ -1,4 +1,5 @@
 using MassTransit;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ImageCompressor.EntityFramework.Outbox;
 
@@ -26,9 +27,13 @@ public static class OutboxExtensions
             outbox.UsePostgres();
             outbox.UseBusOutbox();
             // Messages saved by this process are delivered right away; the delay only matters for messages
-            // left by another process (e.g. one that stopped before delivering).
-            outbox.QueryDelay = TimeSpan.FromSeconds(1);
+            // left by another process (e.g. one that stopped before delivering). It is also the default
+            // inbox cleanup delay, overridden below.
+            outbox.QueryDelay = TimeSpan.FromSeconds(10);
         });
+        // Inbox rows are kept for the duplicate detection window (30 min), so sweeping them every few
+        // minutes is enough. Registered after the outbox so it overrides the value set there.
+        x.Configure<InboxCleanupServiceOptions>(options => options.QueryDelay = TimeSpan.FromMinutes(5));
         return x;
     }
 }
