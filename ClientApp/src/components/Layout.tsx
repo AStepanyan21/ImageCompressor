@@ -2,6 +2,7 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useI18n } from '../i18n/I18nContext'
 import { LanguageSwitcher } from './LanguageSwitcher'
+import { ProfileMenu } from './ProfileMenu'
 
 export function Layout() {
   const { user, status, logout } = useAuth()
@@ -31,10 +32,7 @@ export function Layout() {
                 <NavLink to="/compress" className="nav-tool">{t('nav.compress')}</NavLink>
                 <NavLink to="/convert" className="nav-tool">{t('nav.convert')}</NavLink>
                 <NavLink to="/video" className="nav-tool">{t('nav.video')}</NavLink>
-                <span className="header-user" title={user.username}>{user.username}</span>
-                <button type="button" onClick={handleLogout} className="btn-secondary btn-small">
-                  {t('nav.logout')}
-                </button>
+                <ProfileMenu username={user.username} onLogout={handleLogout} />
               </>
             )}
             {status === 'anonymous' && (
@@ -43,7 +41,8 @@ export function Layout() {
                 <NavLink to="/register">{t('nav.register')}</NavLink>
               </>
             )}
-            <LanguageSwitcher />
+            {/* Logged-in users change the language in the profile menu. */}
+            {!user && <LanguageSwitcher />}
           </nav>
         </div>
       </header>

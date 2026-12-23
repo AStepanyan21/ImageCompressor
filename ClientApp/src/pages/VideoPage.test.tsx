@@ -67,6 +67,24 @@ describe('Video page', () => {
     expect(screen.getByText('1:23')).toBeInTheDocument()
   })
 
+  it('scrolls to the progress after the upload', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    try {
+      vi.mocked(VideoService.compress).mockResolvedValue(pending())
+      renderWithProviders(<VideoPage />)
+      selectFile(clip())
+      fireEvent.click(compressButton())
+
+      const bar = await screen.findByRole('progressbar', { name: 'Compression progress' })
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledOnce())
+      expect(scrollIntoView.mock.contexts[0]).toContainElement(bar)
+    } finally {
+      // jsdom does not implement it
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
+  })
+
   it('rejects other files, but accepts MKV without a MIME type', async () => {
     renderWithProviders(<VideoPage />)
     selectFile(new File(['x'], 'photo.jpg', { type: 'image/jpeg' }))

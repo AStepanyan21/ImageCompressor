@@ -4,7 +4,7 @@
 
 **Make images and videos lighter and convert images between formats.**
 
-A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC, GIF, BMP and TIFF images. Uploads are processed in the background by a RabbitMQ-driven worker, and the page updates live over SignalR. Compression and conversion are two separate tools, each with its own page and history: compression keeps the format and lets you pick the quality, conversion changes the format. You compare the original with the result using a before/after slider, and both the original and the result are saved to your account.
+A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC, GIF, BMP and TIFF images, and for compressing videos to MP4. Uploads are processed in the background by a RabbitMQ-driven worker, and the page updates live over SignalR. Compression and conversion are two separate tools, each with its own page and history: compression keeps the format and lets you pick the quality, conversion changes the format. Videos have a page of their own with quality presets and live progress. You compare the original with the result using a before/after slider, and both the original and the result are saved to your account.
 
 [![CI](https://github.com/AStepanyan21/ImageCompressor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AStepanyan21/ImageCompressor/actions/workflows/ci.yml)
 ![.NET 9](https://img.shields.io/badge/.NET-9-512BD4?logo=dotnet&logoColor=white)
@@ -57,7 +57,9 @@ A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC,
 
 | Upload & history | Full-screen viewer |
 | :---: | :---: |
-| <img src="docs/screenshots/history.png" alt="Upload form with quality slider and upload history" width="420"> | <img src="docs/screenshots/viewer.png" alt="Full-screen image viewer opened from the history" width="420"> |
+| <img src="docs/screenshots/history.png" alt="Upload form with quality slider, compression history and the open profile menu" width="420"> | <img src="docs/screenshots/viewer.png" alt="Full-screen image viewer opened from the history" width="420"> |
+| **Conversion** | **Video** |
+| <img src="docs/screenshots/convert.png" alt="PNG image converted to WebP with a before/after slider" width="420"> | <img src="docs/screenshots/video.png" alt="Compressed video in the player with its size, resolution and duration" width="420"> |
 | **Login** | **Mobile (Russian UI)** |
 | <img src="docs/screenshots/login.png" alt="Login form" width="420"> | <img src="docs/screenshots/mobile.png" alt="Compression result on a phone with the Russian interface" width="200"> |
 
