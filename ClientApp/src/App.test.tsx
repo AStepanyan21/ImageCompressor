@@ -23,6 +23,7 @@ describe('routing', () => {
 
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Log out' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'RU' })).toBeInTheDocument()
   })
 
   it('redirects logged-in users from /login to the compression page', async () => {
@@ -40,7 +41,8 @@ describe('routing', () => {
     vi.mocked(ImageService.list).mockResolvedValue([])
     renderWithProviders(<AppRoutes />, { route: '/compress' })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Log out' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'testuser' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
 
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
     expect(AuthService.logout).toHaveBeenCalled()

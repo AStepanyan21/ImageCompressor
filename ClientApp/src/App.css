@@ -60,15 +60,6 @@
   color: var(--accent);
 }
 
-.header-user {
-  color: var(--text-h);
-  font-weight: 500;
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .layout-main {
   flex: 1;
   width: 100%;
@@ -81,17 +72,10 @@
   .header-nav {
     gap: 10px;
   }
-  /* The tool tabs stay visible: they are the only way to switch between compression and conversion. */
-  .header-user {
-    display: none;
-  }
   .layout-main {
     padding-top: 20px;
   }
-}
-
-@media (max-width: 480px) {
-  /* Three tool tabs do not fit next to the buttons: they get their own row. */
+  /* The tool tabs do not fit next to the logo and the user name: they get their own row. */
   .header-content:has(.nav-tool) {
     flex-wrap: wrap;
     gap: 10px;
@@ -115,8 +99,99 @@
 }
 
 @media (max-width: 420px) {
-  .logo-text {
+  .header-content:not(:has(.nav-tool)) .logo-text {
     display: none;
+  }
+}
+
+/* ---------- Profile menu ---------- */
+
+.profile-menu {
+  position: relative;
+  min-width: 0;
+}
+
+.profile-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 200px;
+  width: 100%;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-h);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.profile-button:hover,
+.profile-button[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+
+.profile-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-arrow {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.15s;
+}
+
+.profile-button[aria-expanded='true'] .profile-arrow {
+  transform: translateY(2px) rotate(-135deg);
+}
+
+.profile-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 200px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+}
+
+.profile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 10px;
+}
+
+.profile-logout {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-h);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.profile-logout:hover {
+  background: var(--surface-muted);
+}
+
+/* A long name must not push the menu to a row of its own. */
+@media (max-width: 420px) {
+  .profile-button {
+    max-width: 135px;
   }
 }
 

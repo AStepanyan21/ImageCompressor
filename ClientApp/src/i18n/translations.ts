@@ -11,6 +11,7 @@ const en = {
   'nav.login': 'Log in',
   'nav.register': 'Sign up',
   'nav.logout': 'Log out',
+  'nav.profile': 'Profile',
   'language.label': 'Language',
 
   'common.loading': 'Loading…',
@@ -180,6 +181,7 @@ const ru: Record<TranslationKey, string> = {
   'nav.login': 'Войти',
   'nav.register': 'Регистрация',
   'nav.logout': 'Выйти',
+  'nav.profile': 'Профиль',
   'language.label': 'Язык',
 
   'common.loading': 'Загрузка…',
