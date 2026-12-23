@@ -30,6 +30,14 @@ export function formatDate(iso: string, language: Language): string {
   return new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
 }
 
+/** "1:02:03", or "2:03" under an hour. */
+export function formatDuration(seconds: number): string {
+  const total = Math.round(seconds)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const [hours, minutes, rest] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${minutes}:${pad(rest)}`
+}
+
 const FORMAT_LABELS: Record<string, string> = { 'svg+xml': 'SVG', 'x-icon': 'ICO', 'vnd.microsoft.icon': 'ICO' }
 
 /** Short format name for a MIME type: "image/webp" → "WEBP". */

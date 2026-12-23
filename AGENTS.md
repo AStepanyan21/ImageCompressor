@@ -4,13 +4,13 @@ Guidance for coding agents working in this repository.
 
 ## Project Overview
 
-ImageCompressor is an ASP.NET Core Web API solution for user authentication and two separate image operations: compression (same format, smaller file) and conversion (another format). Processing runs in the background (RabbitMQ + MassTransit) and the browser is notified via SignalR.
+ImageCompressor is an ASP.NET Core Web API solution for user authentication, two separate image operations: compression (same format, smaller file) and conversion (another format), and video compression. Processing runs in the background (RabbitMQ + MassTransit) and the browser is notified via SignalR.
 
 The solution is split into several projects:
 
 - `ImageCompressor/` - main ASP.NET Core API host, controllers, SignalR hub (`Hubs/`), status-event consumer (`Consumers/`), configuration, Docker files.
 - `ImageCompressor.Authorization/` - JWT cookie authentication, Redis-backed user sessions, auth services.
-- `ImageCompressor.Core/` - image compression/conversion service on Magick.NET (Apache 2.0) for every format.
+- `ImageCompressor.Core/` - image compression/conversion service on Magick.NET (Apache 2.0) for every format; video compression with FFmpeg (`Video/`).
 - `ImageCompressor.Messaging/` - MassTransit over RabbitMQ (`AddMessaging`), message contracts (`ProcessImage`, `ImageStatusChanged`), queue names.
 - `ImageCompressor.Processing/` - image processing pipeline consumers (`StartImageProcessingConsumer`, `ProcessImageConsumer`, `FinishImageProcessingConsumer`, `ProcessImageFaultConsumer`), hosted by the API or the worker.
 - `ImageCompressor.Worker/` - thin standalone host for the image processing consumers.
@@ -19,7 +19,7 @@ The solution is split into several projects:
 - `ImageCompressor.Models/` - request/response DTOs.
 - `ImageCompressor.Exceptions/` - shared exception type and exception middleware.
 - `ImageCompressor.Tests/` - xUnit unit tests and integration tests (`Integration/`, real API + Testcontainers).
-- `ClientApp/` - React + Vite SPA (login, registration, `/compress` and `/convert` pages, each with its own history). Built into `ImageCompressor/wwwroot`.
+- `ClientApp/` - React + Vite SPA (login, registration, `/compress`, `/convert` and `/video` pages, each with its own history). Built into `ImageCompressor/wwwroot`.
 
 The public API surface is currently small:
 
@@ -34,7 +34,9 @@ The public API surface is currently small:
 - `GET /api/image/{id}/content[?download=true]` - streams the result (compressed or converted) from S3 (409 until completed). Authenticated, owner only.
 - `GET /api/image/{id}/original[?download=true]` - streams the original (404 for old records without one). Authenticated, owner only.
 - `DELETE /api/image/{id}` - deletes the record and both S3 objects, 204. Authenticated, owner only.
-- SignalR hub `/hubs/images` (authenticated by the same cookie) - server sends `imageUpdated` with the full image record on every status change.
+- `POST /api/video/compress` - multipart `file` (MP4/MOV/MKV/WebM, up to 4 GB) + optional `preset` (`high|balanced|small`, default `balanced`) + optional `maxResolution` (`720|1080`). Same 202/413 as images, 400 when the signature is not a supported video or for bad options. Authenticated.
+- `GET /api/video`, `GET /api/video/{id}`, `GET /api/video/{id}/content[?download=true]`, `GET /api/video/{id}/original[?download=true]`, `DELETE /api/video/{id}` - like the image endpoints; content and original support range requests, delete also stops processing.
+- SignalR hub `/hubs/images` (authenticated by the same cookie) - server sends `imageUpdated` with the full image record on every status change and `videoUpdated` with the full video record on every status or progress change.
 
 All error responses use the `{ "message": "..." }` shape (including model validation errors).
 Auth endpoints never return the JWT in the body; it is only set as an HttpOnly cookie.
@@ -96,7 +98,7 @@ npm run lint    # oxlint
 npm run build   # outputs to ImageCompressor/wwwroot
 ```
 
-The SPA always calls the API with relative `/api/...` URLs (same origin), so the `SameSite=Strict` HttpOnly cookie works without CORS. Do not point it at an absolute API URL. Uploads (`ImageService.compress`/`convert`) use `XMLHttpRequest` because `fetch` cannot report upload progress; everything else uses `fetch`.
+The SPA always calls the API with relative `/api/...` URLs (same origin), so the `SameSite=Strict` HttpOnly cookie works without CORS. Do not point it at an absolute API URL. Uploads (`ImageService.compress`/`convert`, `VideoService.compress`) use `XMLHttpRequest` because `fetch` cannot report upload progress; everything else uses `fetch`.
 
 ## Configuration
 
@@ -109,9 +111,10 @@ Important sections:
 - `AuthOptions` - JWT lifetime, signing key, cookie behavior.
 - `AwsOptions` - S3/MinIO credentials, bucket, region, and service URL.
 - `RabbitMq` - RabbitMQ host, port, vhost, credentials.
-- `Worker` - `Enabled` (API hosts the processing consumer, default `true`), `ConcurrentMessageLimit` (default 2), `TempDirectory`.
+- `Worker` - `Enabled` (API hosts the processing consumers, default `true`), `ConcurrentMessageLimit` (images, default 2), `VideoConcurrentMessageLimit` (default 1), `VideoProgressInterval` (default 2 s), `TempDirectory`.
+- `Ffmpeg` - `FfmpegPath`, `FfprobePath`, `EncoderSpeed`, `Threads`, `Timeout`.
 
-`ImageCompressor.Worker/appsettings*.json` repeats `ConnectionStrings`, `AwsOptions`, `RabbitMq` and `Worker`. When the standalone worker runs, set `Worker:Enabled=false` for the API (both may run together; they compete for jobs).
+`ImageCompressor.Worker/appsettings*.json` repeats `ConnectionStrings`, `AwsOptions`, `RabbitMq`, `Worker` and `Ffmpeg`. When the standalone worker runs, set `Worker:Enabled=false` for the API (both may run together; they compete for jobs).
 
 Do not commit real production secrets. If adding new configuration, prefer typed options classes and bind them in `Program.cs`.
 
@@ -156,6 +159,21 @@ Current behavior:
 - Compression passes no target format. Conversion passes the target and its quality (`CompressionQuality.ConversionDefault` = 90 for lossy formats, `OutputFormats.IsLossy`); lossless targets are stored with `Quality = null` and encoded at quality 100, which means no palette reduction and lossless WebP.
 - Limits (`ImageLimits`): 4 GiB file size, 100 megapixels. Invalid/unsupported/empty/too-large images throw `BaseExceptions` with 400.
 
+### Video Compression
+
+`IVideoCompressionService` (`ImageCompressor.Core/Video/`, registered by `AddVideoCompressionService`) runs `ffprobe`/`ffmpeg` as separate processes on files.
+
+- Input: MP4, MOV, MKV, WebM, recognized by signature (`VideoFormatDetector`). Always pass the demuxer (`-f`) and `-protocol_whitelist file`: with auto-detection a playlist could make FFmpeg read other files or URLs.
+- Output: MP4, H.264 (libx264) + AAC stereo, 8-bit 4:2:0, `+faststart`. Presets `HighQuality`/`Balanced`/`SmallFile` = CRF 20/24/28; optional 1080p/720p limit of the shorter side, never upscaled.
+- Metadata (location, etc.) is stripped and the rotation is applied to pixels. If the resolution is kept and the result is not smaller, the original bytes in the original container are returned (with their metadata).
+- Limits (`VideoLimits`): 4 GiB, 60 minutes, 4K. The duration is also checked while encoding, because the header may lack it.
+- `BaseExceptions` = bad input or timeout, do not retry; other exceptions = problems of the machine (no FFmpeg, no disk space, killed), may be retried. Cancellation kills FFmpeg.
+- Pipeline: the same three steps as images with their own queues (`process-video`, `run-video-processing`, `finish-video-processing`) and consumers, so videos never hold up images. The API checks only the signature and never runs FFmpeg for uploads; limits are checked in `ProcessVideoConsumer`.
+- `ProcessVideoConsumer` saves the progress every `Worker:VideoProgressInterval` (`IProcessedVideoRepository.UpdateProgress`) and publishes `VideoStatusChanged`. When the update finds no row in `Processing` (deleted), it stops FFmpeg. On shutdown it stops FFmpeg and leaves the message unacknowledged, so RabbitMQ delivers it again.
+- A message stays unacknowledged for the whole processing, so RabbitMQ `consumer_timeout` must exceed `Ffmpeg:Timeout` (12 h in `docker-compose.yml`, default 30 min).
+- `FfmpegOptions` (section `Ffmpeg`): paths, x264 speed, threads, timeout.
+- HDR is not tone-mapped: colors keep their HDR tags in 8 bits.
+
 ### Background Processing
 
 Flow: `ImageController.Compress`/`Convert` → `IdentifyAsync` (convert: reject the same format) → original streamed to S3 → `IProcessedImageRepository.CreateProcessedImage(data, enqueue)`: in one transaction the `Pending` record is inserted and `ProcessImage` is **sent** to queue `process-image` through the bus outbox (an `OutboxMessage` row) → 202. The outbox delivery service sends it to RabbitMQ after the commit. Sending, not publishing, so the queue exists even before any worker started.
@@ -186,6 +204,7 @@ Current behavior:
 - Both the original (`originals/{userId}/{guid}{ext}`) and the result (`compressed/...` or `converted/{userId}/{guid}{ext}`) are stored. Keys are generated on the server. Never use `IFormFile.FileName` as a key.
 - Images uploaded before originals were kept have `OriginalStorageKey = null`; they stay in history without an original.
 - The original file name is stored in the database only for display and download naming.
+- Videos: `videos/originals/{userId}/{guid}{ext}` and `videos/compressed/...`. `OpenSeekableAsync` returns a seekable stream that requests the object from the current position (`S3SeekableStream`), used for HTTP ranges.
 - Files are streamed to clients through `GET /api/image/{id}/content`, not via public S3 URLs.
 
 ### Database
@@ -207,6 +226,8 @@ EF Core models:
   - `CreatedAt`, `ProcessedAt` (UTC)
   - `UserId`
   - `User`
+
+- `ProcessedVideo` (table `ProcessedVideos`): keys, file name, content types and sizes like `ProcessedImage`; `Preset`, `MaxResolution`, `Status`, `Progress` (percent, null while waiting for its turn), `ErrorMessage`; `DurationSeconds`, `Original/ResultWidth/Height` (after processing); `CreatedAt`, `ProcessedAt`, `UserId`
 
 `Username` has a unique index. `ProcessedImageRepository.GetProcessedImage(id, userId)` / `DeleteProcessedImage(id, userId)` return 404 for images of other users. Status transitions use `ExecuteUpdate` with a status condition, so concurrent deletes and redeliveries are safe.
 
@@ -236,6 +257,8 @@ dotnet test ImageCompressor.sln
 For frontend changes run `npm test`, `npm run lint` and `npm run build` in `ClientApp/`.
 
 Integration tests (`ImageCompressor.Tests/Integration/`, `[Trait("Category", "Integration")]`) need a running Docker daemon: `IntegrationTestFixture` starts PostgreSQL, Redis, MinIO (same image as compose) and RabbitMQ with Testcontainers once per run, applies the migrations, creates the bucket and runs the real API through `WebApplicationFactory<Program>` (environment `IntegrationTests`, settings passed with `UseSetting`, the API hosts the processing consumer). Tests isolate themselves by registering a new user (`fixture.CreateUserAsync()`), never by cleaning the database. Without Docker: `dotnet test ImageCompressor.sln --filter "Category!=Integration"`. New endpoints get integration tests there.
+
+Video tests marked `[FfmpegFact]` run the real FFmpeg (`brew install ffmpeg`); they are skipped when it is not in PATH, except in CI.
 
 CI: `.github/workflows/ci.yml` runs on every pull request into `main` (and on pushes to `main`). The `Backend` job restores, builds (Release) and runs `dotnet test`; the `Frontend` job runs `npm ci`, `npm run lint`, `npm test` and `npm run build` with Node 22. The `Docker` job builds the `api`, `worker` and `migrator` images (not pushed). All checks must be green before merging (make them required in the branch protection rule for `main`). Keep these commands in sync with the workflow when changing them.
 

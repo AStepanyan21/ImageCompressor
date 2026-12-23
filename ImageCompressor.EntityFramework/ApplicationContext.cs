@@ -8,6 +8,7 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options): D
 {
     public DbSet<User> Users { set; get; }
     public DbSet<ProcessedImage> ProcessedImages { set; get; }
+    public DbSet<ProcessedVideo> ProcessedVideos { set; get; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -23,6 +24,16 @@ public class ApplicationContext(DbContextOptions<ApplicationContext> options): D
 
         modelBuilder.Entity<ProcessedImage>()
             .Property(p => p.Operation)
+            .HasConversion<string>()
+            .HasMaxLength(16);
+
+        modelBuilder.Entity<ProcessedVideo>()
+            .HasOne(v => v.User)
+            .WithMany()
+            .HasForeignKey(v => v.UserId);
+
+        modelBuilder.Entity<ProcessedVideo>()
+            .Property(v => v.Status)
             .HasConversion<string>()
             .HasMaxLength(16);
 

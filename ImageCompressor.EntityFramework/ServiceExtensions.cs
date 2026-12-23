@@ -11,6 +11,7 @@ public static class ServiceExtensions
         services.AddDbContext<ApplicationContext>(options => options.UseNpgsql(connectionString));
 
         services.AddScoped<IProcessedImageRepository, ProcessedImageRepository>();
+        services.AddScoped<IProcessedVideoRepository, ProcessedVideoRepository>();
         services.AddScoped<IUserRepository, UserRepository>();
 
         return services;

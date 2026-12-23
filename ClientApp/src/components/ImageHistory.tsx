@@ -2,10 +2,9 @@ import { useState } from 'react'
 import { useI18n } from '../i18n/I18nContext'
 import type { TranslationKey } from '../i18n/translations'
 import { isInProgress, type ImageOperation, type ProcessedImage } from '../services/api'
+import type { HistoryStatus } from '../useProcessingHistory'
 import { canPreview, formatBytes, formatDate, formatLabel, formatPercent, savingsRatio } from '../utils/format'
 import { ImageViewer } from './ImageViewer'
-
-export type HistoryStatus = 'loading' | 'ready' | 'error'
 
 interface ImageHistoryProps {
   operation: ImageOperation

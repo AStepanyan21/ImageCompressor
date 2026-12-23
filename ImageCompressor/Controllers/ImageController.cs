@@ -25,8 +25,6 @@ public class ImageController(
     ISendEndpointProvider sendEndpointProvider,
     ILogger<ImageController> logger) : ControllerBase
 {
-    private const int MaxFileNameLength = 255;
-
     /// <summary>File limit plus headroom for multipart boundaries and the other form fields.</summary>
     private const long MaxUploadRequestSize = ImageLimits.MaxFileSize + 1024 * 1024;
 
@@ -200,7 +198,7 @@ public class ImageController(
             {
                 Operation = operation,
                 OriginalStorageKey = originalKey,
-                OriginalFileName = SanitizeFileName(file.FileName, info.FileExtension),
+                OriginalFileName = FileNames.Sanitize(file.FileName, "image" + info.FileExtension),
                 OriginalContentType = info.ContentType,
                 OriginalSize = file.Length,
                 Quality = quality,
@@ -260,15 +258,6 @@ public class ImageController(
         {
             logger.LogWarning(ex, "Failed to delete object {StorageKey}", key);
         }
-    }
-
-    private static string SanitizeFileName(string? fileName, string fallbackExtension)
-    {
-        var name = Path.GetFileName(fileName ?? string.Empty).Trim();
-        if (string.IsNullOrEmpty(name))
-            name = "image" + fallbackExtension;
-
-        return name.Length > MaxFileNameLength ? name[..MaxFileNameLength] : name;
     }
 
     private static string BuildDownloadFileName(ProcessedImage image)

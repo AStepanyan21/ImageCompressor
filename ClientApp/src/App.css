@@ -90,6 +90,30 @@
   }
 }
 
+@media (max-width: 480px) {
+  /* Three tool tabs do not fit next to the buttons: they get their own row. */
+  .header-content:has(.nav-tool) {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .header-content:has(.nav-tool) .header-nav {
+    display: contents;
+  }
+  .header-content:has(.nav-tool) .logo {
+    margin-right: auto;
+  }
+  .header-content:has(.nav-tool)::after {
+    content: '';
+    order: 1;
+    flex-basis: 100%;
+  }
+  .header-nav .nav-tool {
+    order: 2;
+    flex: 1;
+    text-align: center;
+  }
+}
+
 @media (max-width: 420px) {
   .logo-text {
     display: none;
@@ -1087,4 +1111,81 @@
     width: 100%;
     justify-content: flex-end;
   }
+}
+
+/* ---------- Video ---------- */
+
+.preset-control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.preset-control legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-weight: 500;
+  color: var(--text-h);
+}
+
+.preset-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.preset-option.selected {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.preset-option input {
+  accent-color: var(--accent);
+}
+
+.preset-option > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.preset-option strong {
+  color: var(--text-h);
+  font-weight: 500;
+}
+
+/* The grid item is the wrapper, the card inside fills it. */
+.video-result {
+  min-width: 0;
+  /* Keeps the card below the sticky header when it is scrolled into view. */
+  scroll-margin-top: 112px;
+}
+
+.video-player {
+  width: 100%;
+  max-height: 70svh;
+  border-radius: var(--radius-small);
+  background: #000;
+}
+
+.video-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.video-details dd {
+  margin: 0;
+  color: var(--text-h);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }

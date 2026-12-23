@@ -88,6 +88,89 @@ namespace ImageCompressor.EntityFramework.Migrations
                     b.ToTable("ProcessedImages");
                 });
 
+            modelBuilder.Entity("ImageCompressor.EntityFramework.Models.ProcessedVideo", b =>
+                {
+                    b.Property<long>("ProcessedVideoId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ProcessedVideoId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double?>("DurationSeconds")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("MaxResolution")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("OriginalContentType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("OriginalFileName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("OriginalHeight")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("OriginalSize")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("OriginalStorageKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("OriginalWidth")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Preset")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("Progress")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ResultContentType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ResultHeight")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("ResultSize")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ResultStorageKey")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ResultWidth")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ProcessedVideoId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("ProcessedVideos");
+                });
+
             modelBuilder.Entity("ImageCompressor.EntityFramework.Models.User", b =>
                 {
                     b.Property<long>("UserId")
@@ -284,6 +367,17 @@ namespace ImageCompressor.EntityFramework.Migrations
                 {
                     b.HasOne("ImageCompressor.EntityFramework.Models.User", "User")
                         .WithMany("ProcessedImages")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("ImageCompressor.EntityFramework.Models.ProcessedVideo", b =>
+                {
+                    b.HasOne("ImageCompressor.EntityFramework.Models.User", "User")
+                        .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

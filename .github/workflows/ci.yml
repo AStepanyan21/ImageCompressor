@@ -30,6 +30,10 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
+      # The video compression tests run the real ffmpeg.
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Restore
         run: dotnet restore ImageCompressor.sln
 

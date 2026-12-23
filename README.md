@@ -2,7 +2,7 @@
 
 # ◧ ImageCompressor
 
-**Make images lighter and convert them between formats.**
+**Make images and videos lighter and convert images between formats.**
 
 A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC, GIF, BMP and TIFF images. Uploads are processed in the background by a RabbitMQ-driven worker, and the page updates live over SignalR. Compression and conversion are two separate tools, each with its own page and history: compression keeps the format and lets you pick the quality, conversion changes the format. You compare the original with the result using a before/after slider, and both the original and the result are saved to your account.
 
@@ -40,6 +40,7 @@ A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC,
 
 - 🗜️ **Compression** (`/compress`): a JPEG stays a JPEG and a PNG stays a PNG, and the result is never larger than the original. HEIC/HEIF photos (e.g. from iPhone) become JPEG.
 - 🔄 **Conversion** (`/convert`) to JPEG, PNG, WebP, AVIF, GIF, BMP or TIFF. Lossy targets (JPEG, WebP, AVIF) take a quality (default 90); PNG, GIF, BMP and TIFF are converted without quality loss.
+- 🎬 **Video compression** (`/video`): MP4, MOV, MKV and WebM up to 4 GB, 60 minutes and 4K become MP4 (H.264) with one of three presets and an optional 1080p/720p limit. Shows live progress, can be cancelled, and the result plays right on the page with seeking.
 - ⚙️ **Background processing**: the API stores the original and queues a job in RabbitMQ; a MassTransit consumer compresses or converts it. It runs inside the API or as a separate worker process.
 - ⚡ **Live status** over SignalR: queued → processing → done/failed, with polling as a fallback.
 - 🎚️ **Adjustable quality** from 1 to 100 using a slider (default 75 for compression, 90 for lossy conversion).
@@ -67,6 +68,7 @@ A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC,
 | **Frontend** | React 19, TypeScript, React Router 7, Vite 8, Vitest + Testing Library, oxlint |
 | **Backend** | ASP.NET Core (.NET 9), JWT bearer auth (read from a cookie), Swagger |
 | **Image processing** | [Magick.NET](https://github.com/dlemstra/Magick.NET) (ImageMagick, Apache 2.0) for every format, including HEIC and AVIF |
+| **Video processing** | [FFmpeg](https://ffmpeg.org/) as a separate process (H.264 with x264, AAC) |
 | **Messaging** | RabbitMQ 4 + [MassTransit](https://masstransit.io/) 8 (Apache-2.0), SignalR for browser notifications |
 | **Data** | PostgreSQL 17 + EF Core 9 (Npgsql) |
 | **Sessions** | Redis (`IDistributedCache`) |
@@ -142,6 +144,7 @@ The SPA always calls the API with **relative** `/api/...` URLs. In development V
 - [.NET SDK 9](https://dotnet.microsoft.com/download)
 - [Node.js](https://nodejs.org/) 20.19+ or 22.12+ and npm
 - [Docker](https://www.docker.com/) with Docker Compose
+- [FFmpeg](https://ffmpeg.org/) for video compression (`brew install ffmpeg`, `apt install ffmpeg`); everything else works without it
 - The EF Core CLI:
 
 ```bash
@@ -258,9 +261,17 @@ Development settings live in [`ImageCompressor/appsettings.Development.json`](Im
 | `RabbitMq` | `Host`, `Port`, `VirtualHost`, `Username`, `Password` | RabbitMQ connection (API and worker) |
 | `Worker` | `Enabled` | Run the compression consumer inside the API (default `true`) |
 | | `ConcurrentMessageLimit` | Images compressed in parallel per process (default `2`; each 100 MP image needs ~400 MB RAM) |
+| | `VideoConcurrentMessageLimit` | Videos compressed in parallel per process (default `1`: one FFmpeg uses all CPU cores) |
 | | `TempDirectory` | Where originals/results are buffered during processing (system temp by default) |
+| `Ffmpeg` | `FfmpegPath`, `FfprobePath` | Executables (found in `PATH` by default) |
+| | `EncoderSpeed` | x264 preset (default `medium`): slower ones make smaller files |
+| | `Threads` | Encoder threads per video (default `0`, all cores) |
+| | `Timeout` | A video that takes longer fails (default 6 hours) |
 
-The worker (`ImageCompressor.Worker/appsettings*.json`) uses the same `ConnectionStrings`, `AwsOptions`, `RabbitMq` and `Worker` sections.
+The worker (`ImageCompressor.Worker/appsettings*.json`) uses the same `ConnectionStrings`, `AwsOptions`, `RabbitMq`, `Worker` and `Ffmpeg` sections.
+
+> [!IMPORTANT]
+> RabbitMQ gives a message to another worker when it is not acknowledged within `consumer_timeout`, 30 minutes by default. `docker-compose.yml` raises it to 12 hours. With your own RabbitMQ, set it above `Ffmpeg:Timeout`, or long videos will be processed again.
 
 Environment variables used by Docker Compose and the init script:
 
@@ -299,9 +310,20 @@ All errors share one shape: `{ "message": "..." }`. Endpoints marked 🔒 requir
 | `GET` | `/api/image/{id}/original` 🔒 | Streams the original upload (`404` for images uploaded before originals were kept). Supports `?download=true`. |
 | `DELETE` | `/api/image/{id}` 🔒 | Deletes the record and both files. `204`. |
 
+### Videos
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `POST` | `/api/video/compress` 🔒 | `multipart/form-data` with a `file` (MP4, MOV, MKV or WebM, up to 4 GB), an optional `preset` (`high`, `balanced`, `small`; default `balanced`) and an optional `maxResolution` (`1080` or `720`, limits the shorter side). Returns `202` with the record in `Pending` state · `400` not a video · `413` too large. Damaged, too long (> 60 min) and too large (> 4K) videos become `Failed`. |
+| `GET` | `/api/video` 🔒 | Lists the current user's videos, newest first. |
+| `GET` | `/api/video/{id}` 🔒 | One video record (status, `progress` in percent, sizes, resolution, URLs). |
+| `GET` | `/api/video/{id}/content` 🔒 | Streams the result with range requests, so players can seek (`409` until it is ready). Supports `?download=true`. |
+| `GET` | `/api/video/{id}/original` 🔒 | Streams the original upload. Supports `?download=true`. |
+| `DELETE` | `/api/video/{id}` 🔒 | Deletes the record and both files, and stops processing that is still running. `204`. |
+
 ### Real-time updates
 
-`/hubs/images` (SignalR, 🔒 cookie) sends `imageUpdated` with the full image record whenever its status changes to `Processing`, `Completed` or `Failed`.
+`/hubs/images` (SignalR, 🔒 cookie) sends `imageUpdated` with the full image record whenever its status changes to `Processing`, `Completed` or `Failed`, and `videoUpdated` with the full video record when its status or progress changes.
 
 <details>
 <summary>Example: convert with curl</summary>
@@ -382,6 +404,10 @@ Here is what that looks like on real images:
 | JPEG photo, 1600 px | 30 | 1.7 MB | 81 KB | 95 % |
 | PNG, 800 px | 60 | 522 KB | 154 KB | 70 % |
 
+### Video
+
+Videos are encoded by FFmpeg to MP4: H.264 with constant quality (CRF 20, 24 or 28 depending on the preset) and stereo AAC. The rotation is applied, the metadata (including the location) is removed. If the resolution is kept and the result is not smaller, you get the original file unchanged, with its metadata. The container is recognized by its signature, and FFmpeg may read only local files. HDR videos are not converted to SDR, so their colors may look different on ordinary screens.
+
 ## Testing
 
 ```bash
@@ -422,7 +448,7 @@ ImageCompressor/
 │   ├── docker-compose.yml             # PostgreSQL, Redis, MinIO, RabbitMQ
 │   └── scripts/                       # dev.sh (one-command local run), minio-init.sh
 ├── ImageCompressor.Authorization/     # JWT cookie auth, Redis sessions, password hashing
-├── ImageCompressor.Core/              # Compression and conversion (Magick.NET)
+├── ImageCompressor.Core/              # Compression and conversion (Magick.NET), video compression (FFmpeg)
 ├── ImageCompressor.Messaging/         # MassTransit/RabbitMQ setup and message contracts
 ├── ImageCompressor.Processing/        # Compression consumers (hosted by the API or the worker)
 ├── ImageCompressor.Worker/            # Standalone host for the compression consumers
@@ -457,3 +483,4 @@ ImageCompressor/
 - [x] Docker images for the API, the worker and migrations, the whole app in Docker Compose
 - [x] Upload progress bar for large files
 - [x] Zoom in the before/after slider for close inspection
+- [x] Video compression to MP4 (H.264)

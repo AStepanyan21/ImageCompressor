@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.SignalR;
 namespace ImageCompressor.Hubs;
 
 /// <summary>
-/// Server-to-client notifications about image processing. Messages are addressed with
+/// Server-to-client notifications about image and video processing. Messages are addressed with
 /// <c>Clients.User(userId)</c>; the user id comes from the NameIdentifier claim set by UserSessionMiddleware.
 /// </summary>
 [Authorize]
@@ -14,6 +14,9 @@ public class ImageHub : Hub
 
     /// <summary>Client method receiving the updated image (<c>ProcessedImageResponseData</c>).</summary>
     public const string ImageUpdatedMethod = "imageUpdated";
+
+    /// <summary>Client method receiving the updated video (<c>ProcessedVideoResponseData</c>), also on progress.</summary>
+    public const string VideoUpdatedMethod = "videoUpdated";
 
     public override async Task OnConnectedAsync()
     {

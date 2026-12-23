@@ -105,6 +105,9 @@ if $RUN_MIGRATIONS; then
     | grep -E "Applying migration|No migrations" | sed 's/^ *//' | sort -u || true
 fi
 
+command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null \
+  || log "WARNING: ffmpeg is not installed, video compression will fail (brew install ffmpeg)"
+
 # ---------- Build ----------
 
 # Build once up front: the API and the worker share projects, and two parallel `dotnet run`

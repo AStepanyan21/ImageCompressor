@@ -9,6 +9,8 @@
     <ItemGroup>
       <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.1" />
       <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="9.0.23" />
+      <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="9.0.23" />
+      <PackageReference Include="Microsoft.Extensions.Options" Version="9.0.23" />
     </ItemGroup>
 
     <ItemGroup>

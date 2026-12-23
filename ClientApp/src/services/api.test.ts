@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { ApiError, AuthService, ImageService, NetworkError } from './api'
+import { ApiError, AuthService, ImageService, NetworkError, VideoService } from './api'
 import { jsonResponse, makeImage } from '../test/utils'
 
 function mockFetch(response: Response | Promise<Response>) {
@@ -179,5 +179,26 @@ describe('ImageService', () => {
     mockFetch(jsonResponse([makeImage({ id: 2 }), makeImage({ id: 1 })]))
     const images = await ImageService.list()
     expect(images.map((i) => i.id)).toEqual([2, 1])
+  })
+})
+
+describe('VideoService', () => {
+  beforeEach(() => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('compress sends the preset, and the resolution only when it is limited', () => {
+    const file = new File(['x'], 'clip.mov', { type: 'video/quicktime' })
+
+    VideoService.compress(file, 'small', 720)
+    expect(FakeXhr.last.url).toBe('/api/video/compress')
+    expect(FakeXhr.last.body.get('preset')).toBe('small')
+    expect(FakeXhr.last.body.get('maxResolution')).toBe('720')
+
+    VideoService.compress(file, 'high')
+    expect(FakeXhr.last.body.has('maxResolution')).toBe(false)
   })
 })

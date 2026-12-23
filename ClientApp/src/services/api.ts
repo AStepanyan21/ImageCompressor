@@ -21,7 +21,8 @@ export interface CurrentUser {
   username: string
 }
 
-export type ImageStatus = 'Pending' | 'Processing' | 'Completed' | 'Failed'
+/** Status of an image or a video. */
+export type ProcessingStatus = 'Pending' | 'Processing' | 'Completed' | 'Failed'
 
 /** Compression keeps the format and trades quality for size; conversion changes the format. */
 export type ImageOperation = 'Compress' | 'Convert'
@@ -53,7 +54,7 @@ export interface ProcessedImage {
   id: number
   operation: ImageOperation
   originalFileName: string
-  status: ImageStatus
+  status: ProcessingStatus
   /** Why processing failed (only for "Failed"). */
   errorMessage?: string | null
   /** MIME type of the result; empty until completed. */
@@ -76,7 +77,46 @@ export interface ProcessedImage {
   originalDownloadUrl: string | null
 }
 
-export const isInProgress = (image: ProcessedImage) => image.status === 'Pending' || image.status === 'Processing'
+export const isInProgress = (item: { status: ProcessingStatus }) =>
+  item.status === 'Pending' || item.status === 'Processing'
+
+/** Quality presets accepted by the video endpoint. */
+export const VIDEO_PRESETS = ['high', 'balanced', 'small'] as const
+export type VideoPreset = (typeof VIDEO_PRESETS)[number]
+
+/** Limits of the shorter side offered for videos. */
+export const VIDEO_RESOLUTIONS = [1080, 720] as const
+
+/** One video compression. */
+export interface ProcessedVideo {
+  id: number
+  originalFileName: string
+  status: ProcessingStatus
+  /** Percent; null while the video waits for its turn (also in "Processing"). */
+  progress: number | null
+  /** Why processing failed (only for "Failed"). */
+  errorMessage?: string | null
+  originalContentType: string
+  /** MIME type of the result; empty until completed. */
+  resultContentType: string
+  originalSize: number
+  resultSize: number
+  preset: VideoPreset
+  /** Requested limit of the shorter side; null when the resolution is kept. */
+  maxResolution: number | null
+  /** Known after processing, if the file stores it. */
+  durationSeconds: number | null
+  originalWidth: number | null
+  originalHeight: number | null
+  resultWidth: number | null
+  resultHeight: number | null
+  createdAt: string
+  processedAt?: string | null
+  /** Relative URL to play the result; null until completed. */
+  url: string | null
+  downloadUrl: string | null
+  originalDownloadUrl: string
+}
 
 // Always same-origin: Vite proxies /api in dev, ASP.NET Core serves the SPA in production.
 // This keeps the HttpOnly, SameSite=Strict auth cookie working without CORS.
@@ -198,5 +238,35 @@ export const ImageService = {
 
   async remove(id: number): Promise<void> {
     await request(`/api/image/${id}`, { method: 'DELETE' })
+  },
+}
+
+export const VideoService = {
+  /** Uploads the original and queues its compression to MP4; the result is in "Pending" state. */
+  compress(
+    file: File,
+    preset: VideoPreset,
+    maxResolution: number | null = null,
+    onProgress?: UploadProgressHandler,
+  ): Promise<ProcessedVideo> {
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('preset', preset)
+    if (maxResolution !== null) formData.append('maxResolution', String(maxResolution))
+    return upload('/api/video/compress', formData, onProgress)
+  },
+
+  /** Newest first. */
+  list(): Promise<ProcessedVideo[]> {
+    return request('/api/video')
+  },
+
+  get(id: number): Promise<ProcessedVideo> {
+    return request(`/api/video/${id}`)
+  },
+
+  /** Also stops processing that is still running. */
+  async remove(id: number): Promise<void> {
+    await request(`/api/video/${id}`, { method: 'DELETE' })
   },
 }

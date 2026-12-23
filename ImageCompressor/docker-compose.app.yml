@@ -99,5 +99,7 @@ services:
     environment:
       <<: *backend
       Worker__ConcurrentMessageLimit: ${WORKER_CONCURRENCY:-2}
+      Worker__VideoConcurrentMessageLimit: ${WORKER_VIDEO_CONCURRENCY:-1}
+      Ffmpeg__Threads: ${FFMPEG_THREADS:-0}
     depends_on: *app-dependencies
     restart: unless-stopped

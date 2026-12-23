@@ -17,7 +17,15 @@ public static class QueueNames
     public const string RunImageProcessing = "run-image-processing";
     public const string FinishImageProcessing = "finish-image-processing";
 
+    // Same three steps for videos.
+    public const string ProcessVideo = "process-video";
+    public const string RunVideoProcessing = "run-video-processing";
+    public const string FinishVideoProcessing = "finish-video-processing";
+
     public static Uri ProcessImageAddress { get; } = new($"queue:{ProcessImage}");
     public static Uri RunImageProcessingAddress { get; } = new($"queue:{RunImageProcessing}");
     public static Uri FinishImageProcessingAddress { get; } = new($"queue:{FinishImageProcessing}");
+    public static Uri ProcessVideoAddress { get; } = new($"queue:{ProcessVideo}");
+    public static Uri RunVideoProcessingAddress { get; } = new($"queue:{RunVideoProcessing}");
+    public static Uri FinishVideoProcessingAddress { get; } = new($"queue:{FinishVideoProcessing}");
 }

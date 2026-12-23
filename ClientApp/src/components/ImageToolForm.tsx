@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { useI18n } from '../i18n/I18nContext'
 import { useObjectUrl } from '../hooks'
@@ -14,7 +14,8 @@ import {
   type ProcessedImage,
 } from '../services/api'
 import { getErrorMessage, isUnauthorized } from '../utils/errors'
-import { formatBytes, formatPercent } from '../utils/format'
+import { FileDropzone } from './FileDropzone'
+import { UploadProgress } from './UploadProgress'
 
 export const DEFAULT_QUALITY = 75
 export const DEFAULT_CONVERSION_QUALITY = 90
@@ -35,15 +36,13 @@ interface ImageToolFormProps {
 
 /** Compression form (quality only) or conversion form (target format, plus quality for lossy formats). */
 export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
-  const { t, language } = useI18n()
+  const { t } = useI18n()
   const { handleUnauthorized } = useAuth()
-  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [file, setFile] = useState<File | null>(null)
   const isConvert = operation === 'Convert'
   const [quality, setQuality] = useState(isConvert ? DEFAULT_CONVERSION_QUALITY : DEFAULT_QUALITY)
   const [format, setFormat] = useState<OutputFormat>(DEFAULT_CONVERSION_FORMAT)
-  const [isDragging, setIsDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   /** Sent share of the file, from 0 to 1. */
@@ -62,23 +61,6 @@ export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
     }
     setError(null)
     setFile(selected)
-  }
-
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    selectFile(e.target.files?.[0])
-    // Reset so that picking the same file again still triggers onChange.
-    e.target.value = ''
-  }
-
-  const handleDragOver = (e: DragEvent) => {
-    e.preventDefault()
-    if (!isLoading) setIsDragging(true)
-  }
-
-  const handleDrop = (e: DragEvent) => {
-    e.preventDefault()
-    setIsDragging(false)
-    if (!isLoading) selectFile(e.dataTransfer.files?.[0])
   }
 
   const showQuality = !isConvert || isLossyFormat(format)
@@ -116,8 +98,6 @@ export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
     }
   }
 
-  const openFilePicker = () => fileInputRef.current?.click()
-
   return (
     <div className="card upload-card">
       <h2>{t(isConvert ? 'convert.title' : 'compress.title')}</h2>
@@ -130,25 +110,10 @@ export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
       )}
 
       <form onSubmit={handleSubmit} className="upload-form">
-        <input
-          type="file"
-          ref={fileInputRef}
-          accept="image/*,.heic,.heif,.avif"
-          onChange={handleFileChange}
-          disabled={isLoading}
-          className="visually-hidden"
-          data-testid="file-input"
-          tabIndex={-1}
-        />
-
-        <div
-          className={`dropzone${isDragging ? ' dragging' : ''}${file ? ' has-file' : ''}`}
-          onDragOver={handleDragOver}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-        >
-          {file && preview ? (
-            <div className="dropzone-preview">
+        <FileDropzone
+          file={file}
+          preview={
+            preview && (
               <img
                 src={preview}
                 alt={t('upload.preview')}
@@ -156,31 +121,15 @@ export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
                 // Formats like HEIC cannot be previewed by most browsers: hide the broken image.
                 onError={(e) => (e.currentTarget.style.visibility = 'hidden')}
               />
-              <div className="file-info">
-                <span className="file-name" title={file.name}>{file.name}</span>
-                <span className="file-size">{formatBytes(file.size, language, t)}</span>
-              </div>
-              <div className="file-actions">
-                <button type="button" onClick={openFilePicker} className="btn-secondary btn-small" disabled={isLoading}>
-                  {t('upload.change')}
-                </button>
-                <button type="button" onClick={() => setFile(null)} className="btn-link" disabled={isLoading}>
-                  {t('upload.remove')}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="dropzone-empty">
-              <span className="dropzone-icon" aria-hidden="true">⇪</span>
-              <p>{t('upload.drop')}</p>
-              <p className="muted">{t('upload.or')}</p>
-              <button type="button" onClick={openFilePicker} className="btn-secondary" disabled={isLoading}>
-                {t('upload.choose')}
-              </button>
-              <p className="hint">{t('upload.formats')}</p>
-            </div>
-          )}
-        </div>
+            )
+          }
+          accept="image/*,.heic,.heif,.avif"
+          title={t('upload.drop')}
+          hint={t('upload.formats')}
+          disabled={isLoading}
+          onSelect={selectFile}
+          onRemove={() => setFile(null)}
+        />
 
         {isConvert && (
           <div className="format-control">
@@ -238,28 +187,6 @@ export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
           )}
         </button>
       </form>
-    </div>
-  )
-}
-
-/** Progress bar of the upload; once everything is sent, the server still has to store the original. */
-function UploadProgress({ ratio, fileSize }: { ratio: number; fileSize: number }) {
-  const { t, language } = useI18n()
-  // Rounded down, so that 100% appears only when the whole file is sent.
-  const percent = Math.floor(ratio * 100)
-
-  return (
-    <div className="upload-progress">
-      <progress max={100} value={percent} aria-label={t('upload.progress')} />
-      <div className="upload-progress-text">
-        <span>
-          {t('upload.progressSize', {
-            sent: formatBytes(ratio * fileSize, language, t),
-            total: formatBytes(fileSize, language, t),
-          })}
-        </span>
-        <strong>{formatPercent(percent / 100, language)}</strong>
-      </div>
     </div>
   )
 }
