@@ -19,15 +19,15 @@ export function VideoPage() {
 
   useImageUpdates({ onVideoUpdated: history.applyUpdate, onReconnected: history.refresh })
 
-  const handleUploaded = (video: ProcessedVideo) => {
-    history.applyUpdate(video)
+  const select = (video: ProcessedVideo) => {
     setSelectedId(video.id)
+    // The card may be out of view: above the history and the submit button, or below the form on phones.
+    requestAnimationFrame(() => resultRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }))
   }
 
-  const handleOpen = (video: ProcessedVideo) => {
-    setSelectedId(video.id)
-    // The player is above the history, possibly out of view.
-    requestAnimationFrame(() => resultRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }))
+  const handleUploaded = (video: ProcessedVideo) => {
+    history.applyUpdate(video)
+    select(video)
   }
 
   const confirmRemove = (video: ProcessedVideo, message: TranslationKey) => {
@@ -56,7 +56,7 @@ export function VideoPage() {
         videos={history.items}
         status={history.status}
         onRetry={history.retry}
-        onOpen={handleOpen}
+        onOpen={select}
         onDelete={(video) => confirmRemove(video, 'history.deleteConfirm')}
         deleteFailed={history.deleteFailed}
       />
