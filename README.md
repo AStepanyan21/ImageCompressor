@@ -457,3 +457,7 @@ ImageCompressor/
 - [x] Docker images for the API, the worker and migrations, the whole app in Docker Compose
 - [x] Upload progress bar for large files
 - [x] Zoom in the before/after slider for close inspection
+- [ ] Video compression to MP4 (H.264)
+  - [x] FFmpeg compression service
+  - [ ] API, processing queue with progress, seeking in the player
+  - [ ] Video page in the UI

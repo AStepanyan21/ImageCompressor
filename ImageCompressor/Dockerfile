@@ -76,13 +76,19 @@ USER $APP_UID
 # Applies pending migrations (idempotent) and exits.
 ENTRYPOINT ["sh", "-c", "exec ./efbundle --connection \"$ConnectionStrings__ImageCompressorDb\""]
 
-FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS worker
+# The API needs FFmpeg too: it checks uploaded videos and can host the processing itself.
+FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
+
+FROM runtime AS worker
 WORKDIR /app
 COPY --from=publish-worker /out .
 USER $APP_UID
 ENTRYPOINT ["dotnet", "ImageCompressor.Worker.dll"]
 
-FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS api
+FROM runtime AS api
 WORKDIR /app
 COPY --from=publish-api /out .
 USER $APP_UID

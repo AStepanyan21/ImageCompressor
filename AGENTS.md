@@ -10,7 +10,7 @@ The solution is split into several projects:
 
 - `ImageCompressor/` - main ASP.NET Core API host, controllers, SignalR hub (`Hubs/`), status-event consumer (`Consumers/`), configuration, Docker files.
 - `ImageCompressor.Authorization/` - JWT cookie authentication, Redis-backed user sessions, auth services.
-- `ImageCompressor.Core/` - image compression/conversion service on Magick.NET (Apache 2.0) for every format.
+- `ImageCompressor.Core/` - image compression/conversion service on Magick.NET (Apache 2.0) for every format; video compression with FFmpeg (`Video/`).
 - `ImageCompressor.Messaging/` - MassTransit over RabbitMQ (`AddMessaging`), message contracts (`ProcessImage`, `ImageStatusChanged`), queue names.
 - `ImageCompressor.Processing/` - image processing pipeline consumers (`StartImageProcessingConsumer`, `ProcessImageConsumer`, `FinishImageProcessingConsumer`, `ProcessImageFaultConsumer`), hosted by the API or the worker.
 - `ImageCompressor.Worker/` - thin standalone host for the image processing consumers.
@@ -156,6 +156,18 @@ Current behavior:
 - Compression passes no target format. Conversion passes the target and its quality (`CompressionQuality.ConversionDefault` = 90 for lossy formats, `OutputFormats.IsLossy`); lossless targets are stored with `Quality = null` and encoded at quality 100, which means no palette reduction and lossless WebP.
 - Limits (`ImageLimits`): 4 GiB file size, 100 megapixels. Invalid/unsupported/empty/too-large images throw `BaseExceptions` with 400.
 
+### Video Compression
+
+`IVideoCompressionService` (`ImageCompressor.Core/Video/`, registered by `AddVideoCompressionService`) runs `ffprobe`/`ffmpeg` as separate processes on files. It is not connected to the API and the queue yet: those are the next steps, with their own table `ProcessedVideos` and endpoints `/api/video/*`.
+
+- Input: MP4, MOV, MKV, WebM, recognized by signature (`VideoFormatDetector`). Always pass the demuxer (`-f`) and `-protocol_whitelist file`: with auto-detection a playlist could make FFmpeg read other files or URLs.
+- Output: MP4, H.264 (libx264) + AAC stereo, 8-bit 4:2:0, `+faststart`. Presets `HighQuality`/`Balanced`/`SmallFile` = CRF 20/24/28; optional 1080p/720p limit of the shorter side, never upscaled.
+- Metadata (location, etc.) is stripped and the rotation is applied to pixels. If the resolution is kept and the result is not smaller, the original bytes in the original container are returned (with their metadata).
+- Limits (`VideoLimits`): 4 GiB, 60 minutes, 4K. The duration is also checked while encoding, because the header may lack it.
+- `BaseExceptions` = bad input or timeout, do not retry; other exceptions = problems of the machine (no FFmpeg, no disk space, killed), may be retried. Cancellation kills FFmpeg.
+- `FfmpegOptions` (section `Ffmpeg`): paths, x264 speed, threads, timeout.
+- HDR is not tone-mapped: colors keep their HDR tags in 8 bits.
+
 ### Background Processing
 
 Flow: `ImageController.Compress`/`Convert` → `IdentifyAsync` (convert: reject the same format) → original streamed to S3 → `IProcessedImageRepository.CreateProcessedImage(data, enqueue)`: in one transaction the `Pending` record is inserted and `ProcessImage` is **sent** to queue `process-image` through the bus outbox (an `OutboxMessage` row) → 202. The outbox delivery service sends it to RabbitMQ after the commit. Sending, not publishing, so the queue exists even before any worker started.
@@ -236,6 +248,8 @@ dotnet test ImageCompressor.sln
 For frontend changes run `npm test`, `npm run lint` and `npm run build` in `ClientApp/`.
 
 Integration tests (`ImageCompressor.Tests/Integration/`, `[Trait("Category", "Integration")]`) need a running Docker daemon: `IntegrationTestFixture` starts PostgreSQL, Redis, MinIO (same image as compose) and RabbitMQ with Testcontainers once per run, applies the migrations, creates the bucket and runs the real API through `WebApplicationFactory<Program>` (environment `IntegrationTests`, settings passed with `UseSetting`, the API hosts the processing consumer). Tests isolate themselves by registering a new user (`fixture.CreateUserAsync()`), never by cleaning the database. Without Docker: `dotnet test ImageCompressor.sln --filter "Category!=Integration"`. New endpoints get integration tests there.
+
+Video tests marked `[FfmpegFact]` run the real FFmpeg (`brew install ffmpeg`); they are skipped when it is not in PATH, except in CI.
 
 CI: `.github/workflows/ci.yml` runs on every pull request into `main` (and on pushes to `main`). The `Backend` job restores, builds (Release) and runs `dotnet test`; the `Frontend` job runs `npm ci`, `npm run lint`, `npm test` and `npm run build` with Node 22. The `Docker` job builds the `api`, `worker` and `migrator` images (not pushed). All checks must be green before merging (make them required in the branch protection rule for `main`). Keep these commands in sync with the workflow when changing them.
 
