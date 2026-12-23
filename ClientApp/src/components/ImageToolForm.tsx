@@ -14,7 +14,7 @@ import {
   type ProcessedImage,
 } from '../services/api'
 import { getErrorMessage, isUnauthorized } from '../utils/errors'
-import { formatBytes } from '../utils/format'
+import { formatBytes, formatPercent } from '../utils/format'
 
 export const DEFAULT_QUALITY = 75
 export const DEFAULT_CONVERSION_QUALITY = 90
@@ -46,6 +46,8 @@ export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
   const [isDragging, setIsDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
+  /** Sent share of the file, from 0 to 1. */
+  const [progress, setProgress] = useState(0)
   const preview = useObjectUrl(file)
 
   const selectFile = (selected: File | undefined) => {
@@ -88,11 +90,12 @@ export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
     if (!file || sameFormat) return
 
     setError(null)
+    setProgress(0)
     setIsLoading(true)
     try {
       const image = isConvert
-        ? await ImageService.convert(file, format, isLossyFormat(format) ? quality : null)
-        : await ImageService.compress(file, quality)
+        ? await ImageService.convert(file, format, isLossyFormat(format) ? quality : null, setProgress)
+        : await ImageService.compress(file, quality, setProgress)
       onUploaded(image, file)
     } catch (err) {
       if (isUnauthorized(err)) {
@@ -223,16 +226,40 @@ export function ImageToolForm({ operation, onUploaded }: ImageToolFormProps) {
           </div>
         )}
 
+        {isLoading && file && <UploadProgress ratio={progress} fileSize={file.size} />}
+
         <button type="submit" disabled={!file || sameFormat || isLoading} className="btn-primary btn-block">
           {isLoading ? (
             <>
-              <span className="spinner spinner-small" aria-hidden="true" /> {t('upload.submitting')}
+              <span className="spinner spinner-small" aria-hidden="true" /> {t(progress < 1 ? 'upload.submitting' : 'upload.saving')}
             </>
           ) : (
             t(isConvert ? 'convert.submit' : 'compress.submit')
           )}
         </button>
       </form>
+    </div>
+  )
+}
+
+/** Progress bar of the upload; once everything is sent, the server still has to store the original. */
+function UploadProgress({ ratio, fileSize }: { ratio: number; fileSize: number }) {
+  const { t, language } = useI18n()
+  // Rounded down, so that 100% appears only when the whole file is sent.
+  const percent = Math.floor(ratio * 100)
+
+  return (
+    <div className="upload-progress">
+      <progress max={100} value={percent} aria-label={t('upload.progress')} />
+      <div className="upload-progress-text">
+        <span>
+          {t('upload.progressSize', {
+            sent: formatBytes(ratio * fileSize, language, t),
+            total: formatBytes(fileSize, language, t),
+          })}
+        </span>
+        <strong>{formatPercent(percent / 100, language)}</strong>
+      </div>
     </div>
   )
 }

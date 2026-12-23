@@ -88,14 +88,48 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new NetworkError()
   }
 
-  if (!response.ok) {
-    const data = await response.json().catch(() => null)
-    const message = (data && typeof data.message === 'string' && data.message) || response.statusText || 'Request failed'
-    throw new ApiError(message, response.status)
-  }
+  return parseResponse<T>(response.ok, response.status, response.statusText, await response.text())
+}
 
-  const text = await response.text()
+function parseResponse<T>(ok: boolean, status: number, statusText: string, text: string): T {
+  if (!ok) throw new ApiError(errorMessage(text) || statusText || 'Request failed', status)
   return (text ? JSON.parse(text) : undefined) as T
+}
+
+/** The `message` of an API error body, if there is one (a proxy may answer with HTML). */
+function errorMessage(text: string): string | null {
+  try {
+    const message = JSON.parse(text)?.message
+    return typeof message === 'string' ? message : null
+  } catch {
+    return null
+  }
+}
+
+/** Called while a file is being sent, with the sent share from 0 to 1. */
+export type UploadProgressHandler = (ratio: number) => void
+
+/** POSTs a form with XMLHttpRequest, because `fetch` cannot report upload progress. */
+function upload<T>(path: string, formData: FormData, onProgress?: UploadProgressHandler): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', path)
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total)
+      }
+      xhr.upload.onload = () => onProgress(1)
+    }
+    xhr.onload = () => {
+      try {
+        resolve(parseResponse<T>(xhr.status >= 200 && xhr.status < 300, xhr.status, xhr.statusText, xhr.responseText))
+      } catch (err) {
+        reject(err)
+      }
+    }
+    xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(new NetworkError())
+    xhr.send(formData)
+  })
 }
 
 function postJson<T>(path: string, body: unknown): Promise<T> {
@@ -132,20 +166,25 @@ export const AuthService = {
 
 export const ImageService = {
   /** Uploads the original and queues its compression in the same format; the result is in "Pending" state. */
-  compress(file: File, quality: number): Promise<ProcessedImage> {
+  compress(file: File, quality: number, onProgress?: UploadProgressHandler): Promise<ProcessedImage> {
     const formData = new FormData()
     formData.append('file', file)
     formData.append('quality', String(quality))
-    return request('/api/image/compress', { method: 'POST', body: formData })
+    return upload('/api/image/compress', formData, onProgress)
   },
 
   /** Uploads the original and queues its conversion; quality only matters for lossy formats. */
-  convert(file: File, format: OutputFormat, quality: number | null = null): Promise<ProcessedImage> {
+  convert(
+    file: File,
+    format: OutputFormat,
+    quality: number | null = null,
+    onProgress?: UploadProgressHandler,
+  ): Promise<ProcessedImage> {
     const formData = new FormData()
     formData.append('file', file)
     formData.append('format', format)
     if (quality !== null) formData.append('quality', String(quality))
-    return request('/api/image/convert', { method: 'POST', body: formData })
+    return upload('/api/image/convert', formData, onProgress)
   },
 
   /** History of one operation (or all of them), newest first. */

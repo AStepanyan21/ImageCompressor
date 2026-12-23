@@ -72,7 +72,7 @@ describe('Compression page', () => {
     fireEvent.change(screen.getByLabelText('Quality'), { target: { value: '40' } })
     fireEvent.click(screen.getByRole('button', { name: 'Compress' }))
 
-    await waitFor(() => expect(ImageService.compress).toHaveBeenCalledWith(expect.any(File), 40))
+    await waitFor(() => expect(ImageService.compress).toHaveBeenCalledWith(expect.any(File), 40, expect.any(Function)))
     expect(await screen.findByText('Queued for compression…')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Compression history' })).getByText('Queued')).toBeInTheDocument()
 
@@ -88,6 +88,34 @@ describe('Compression page', () => {
       'href',
       '/api/image/1/content?download=true',
     )
+  })
+
+  it('shows the upload progress until the server answers', async () => {
+    let report: (ratio: number) => void = () => {}
+    let finish: (image: ProcessedImage) => void = () => {}
+    vi.mocked(ImageService.compress).mockImplementation((_file, _quality, onProgress) => {
+      report = onProgress!
+      return new Promise((resolve) => (finish = resolve))
+    })
+    renderWithProviders(<Upload />)
+    selectFile(jpeg())
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Compress' }))
+
+    const bar = screen.getByRole('progressbar', { name: 'Upload progress' })
+    expect(bar).toHaveAttribute('value', '0')
+
+    act(() => report(0.5))
+    expect(bar).toHaveAttribute('value', '50')
+    expect(screen.getByText('1 KB of 2 KB')).toBeInTheDocument()
+    expect(screen.getByText('50%')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Uploading…' })).toBeDisabled()
+
+    act(() => report(1))
+    expect(screen.getByRole('button', { name: 'Saving on the server…' })).toBeDisabled()
+
+    await act(async () => finish(makeImage({ id: 7, status: 'Pending', url: null, downloadUrl: null })))
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
   })
 
   it('shows an error when the server cannot read the image', async () => {
@@ -271,7 +299,7 @@ describe('Conversion page', () => {
     expect(screen.getByText(/without losing quality/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Convert' }))
-    await waitFor(() => expect(ImageService.convert).toHaveBeenCalledWith(expect.any(File), 'png', null))
+    await waitFor(() => expect(ImageService.convert).toHaveBeenCalledWith(expect.any(File), 'png', null, expect.any(Function)))
   })
 
   it('sends quality for lossy formats', async () => {
@@ -284,7 +312,7 @@ describe('Conversion page', () => {
     fireEvent.change(screen.getByLabelText('Quality'), { target: { value: '60' } })
     fireEvent.click(screen.getByRole('button', { name: 'Convert' }))
 
-    await waitFor(() => expect(ImageService.convert).toHaveBeenCalledWith(expect.any(File), 'avif', 60))
+    await waitFor(() => expect(ImageService.convert).toHaveBeenCalledWith(expect.any(File), 'avif', 60, expect.any(Function)))
   })
 
   it('does not convert an image to its own format', async () => {

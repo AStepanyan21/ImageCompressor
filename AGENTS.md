@@ -96,7 +96,7 @@ npm run lint    # oxlint
 npm run build   # outputs to ImageCompressor/wwwroot
 ```
 
-The SPA always calls the API with relative `/api/...` URLs (same origin), so the `SameSite=Strict` HttpOnly cookie works without CORS. Do not point it at an absolute API URL.
+The SPA always calls the API with relative `/api/...` URLs (same origin), so the `SameSite=Strict` HttpOnly cookie works without CORS. Do not point it at an absolute API URL. Uploads (`ImageService.compress`/`convert`) use `XMLHttpRequest` because `fetch` cannot report upload progress; everything else uses `fetch`.
 
 ## Configuration
 
@@ -261,9 +261,3 @@ dotnet run --project ImageCompressor.Worker/ImageCompressor.Worker.csproj
 ```
 
 Then open `http://localhost:5173` (UI) or `http://localhost:5114/swagger` (API).
-
-## Known Improvement Areas
-
-These are known issues or incomplete areas. Do not tackle them unless relevant to the user request.
-
-- No upload progress in the SPA (uses `fetch`).
