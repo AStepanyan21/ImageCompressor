@@ -20,6 +20,12 @@ internal class VideoCompressionService(IOptions<FfmpegOptions> options, ILogger<
 
     private readonly FfmpegOptions _options = options.Value;
 
+    public async Task<VideoFormatInfo> DetectFormatAsync(Stream input, CancellationToken ct = default)
+    {
+        var format = await DetectAsync(input, ct);
+        return new VideoFormatInfo(format.ContentType, format.FileExtension);
+    }
+
     public async Task<VideoFileInfo> IdentifyAsync(string inputPath, CancellationToken ct = default)
     {
         var (format, probe) = await InspectAsync(inputPath, ct);
@@ -68,8 +74,12 @@ internal class VideoCompressionService(IOptions<FfmpegOptions> options, ILogger<
         if (size > VideoLimits.MaxFileSize)
             throw new BaseExceptions("File is too large. The maximum size is 4 GB", 400);
 
-        var format = await VideoFormatDetector.DetectAsync(path, ct)
-            ?? throw new BaseExceptions(UnsupportedMessage, 400);
+        DetectedVideoFormat format;
+        await using (var input = File.OpenRead(path))
+        {
+            format = await DetectAsync(input, ct);
+        }
+
         var probe = await ProbeAsync(path, format, ct)
             ?? throw new BaseExceptions(UnsupportedMessage, 400);
 
@@ -80,6 +90,9 @@ internal class VideoCompressionService(IOptions<FfmpegOptions> options, ILogger<
 
         return (format, probe);
     }
+
+    private static async Task<DetectedVideoFormat> DetectAsync(Stream input, CancellationToken ct) =>
+        await VideoFormatDetector.DetectAsync(input, ct) ?? throw new BaseExceptions(UnsupportedMessage, 400);
 
     private async Task<VideoProbe?> ProbeAsync(string path, DetectedVideoFormat format, CancellationToken ct)
     {

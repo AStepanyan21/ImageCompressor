@@ -75,6 +75,7 @@ builder.Services.Configure<RedisSettings>(builder.Configuration.GetSection("Redi
 builder.Services.Configure<AwsOptions>(builder.Configuration.GetSection("AwsOptions"));
 
 builder.Services.AddCompressionService();
+builder.Services.AddVideoCompressionService();
 builder.Services.AddDatabase(connection!);
 builder.Services.AddAuthentication(builder.Configuration);
 builder.Services.AddAwsStorage();
@@ -95,6 +96,7 @@ builder.Services.AddMessaging(
         // ProcessImage commands from uploads go through the transactional outbox.
         x.AddImageOutbox();
         x.AddConsumer<ImageStatusChangedConsumer>().ExcludeFromConfigureEndpoints();
+        x.AddConsumer<VideoStatusChangedConsumer>().ExcludeFromConfigureEndpoints();
         if (processingEnabled)
         {
             x.AddImageProcessingConsumers();
@@ -107,6 +109,10 @@ builder.Services.AddMessaging(
         cfg.ReceiveEndpoint(new TemporaryEndpointDefinition("image-status"), endpoint =>
         {
             endpoint.ConfigureConsumer<ImageStatusChangedConsumer>(context);
+        });
+        cfg.ReceiveEndpoint(new TemporaryEndpointDefinition("video-status"), endpoint =>
+        {
+            endpoint.ConfigureConsumer<VideoStatusChangedConsumer>(context);
         });
     });
 builder.Services.AddStackExchangeRedisCache(options =>

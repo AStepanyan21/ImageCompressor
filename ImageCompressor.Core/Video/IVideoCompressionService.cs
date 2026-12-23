@@ -4,6 +4,12 @@ namespace ImageCompressor.Core.Video;
 public interface IVideoCompressionService
 {
     /// <summary>
+    /// Quick check by the file signature, without FFmpeg. The stream must be seekable; its position is restored to the start.
+    /// </summary>
+    /// <exception cref="ImageCompressor.Exceptions.BaseExceptions">400 when the file is not a supported container.</exception>
+    Task<VideoFormatInfo> DetectFormatAsync(Stream input, CancellationToken ct = default);
+
+    /// <summary>
     /// Reads only the container headers: checks that the file is a supported video and is within <see cref="VideoLimits"/>.
     /// </summary>
     /// <exception cref="ImageCompressor.Exceptions.BaseExceptions">400 for empty, unsupported, too long or too large videos.</exception>
@@ -56,6 +62,10 @@ public enum VideoResolution
 public sealed record VideoCompressionOptions(
     VideoPreset Preset = VideoPreset.Balanced,
     VideoResolution MaxResolution = VideoResolution.Original);
+
+/// <param name="ContentType">MIME type, e.g. "video/mp4".</param>
+/// <param name="FileExtension">Extension with a leading dot, e.g. ".mp4".</param>
+public sealed record VideoFormatInfo(string ContentType, string FileExtension);
 
 /// <param name="ContentType">MIME type, e.g. "video/mp4".</param>
 /// <param name="FileExtension">Extension with a leading dot, e.g. ".mp4".</param>

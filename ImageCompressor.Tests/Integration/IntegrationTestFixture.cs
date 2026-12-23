@@ -129,6 +129,24 @@ public sealed class IntegrationTestFixture : IAsyncLifetime
         return await StartApiAsync(settings);
     }
 
+    /// <summary>A separate RabbitMQ virtual host, so that an API instance does not share queues with the main one.</summary>
+    public async Task<string> CreateVirtualHostAsync()
+    {
+        var name = $"test-{Guid.NewGuid():N}";
+        foreach (string[] command in new string[][]
+                 {
+                     ["rabbitmqctl", "add_vhost", name],
+                     ["rabbitmqctl", "set_permissions", "-p", name, "image_compressor", ".*", ".*", ".*"]
+                 })
+        {
+            var result = await _rabbitMq.ExecAsync(command);
+            if (result.ExitCode != 0)
+                throw new InvalidOperationException(result.Stderr);
+        }
+
+        return name;
+    }
+
     private static async Task<ApiFactory> StartApiAsync(Dictionary<string, string?> settings)
     {
         var factory = new ApiFactory(settings);

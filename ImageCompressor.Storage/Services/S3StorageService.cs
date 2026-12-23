@@ -41,6 +41,22 @@ internal class S3StorageService(
         }
     }
 
+    public async Task<StoredObject?> OpenSeekableAsync(string key, CancellationToken ct = default)
+    {
+        try
+        {
+            var metadata = await s3Client.GetObjectMetadataAsync(_options.BucketName, key, ct);
+            return new StoredObject(
+                new S3SeekableStream(s3Client, _options.BucketName, key, metadata.ContentLength),
+                metadata.Headers.ContentType,
+                metadata.ContentLength);
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
     public async Task DeleteAsync(string key, CancellationToken ct = default)
     {
         try

@@ -11,6 +11,11 @@ public interface IStorageService
     /// <summary>Returns the stored object or <c>null</c> when it does not exist.</summary>
     Task<StoredObject?> DownloadAsync(string key, CancellationToken ct = default);
 
+    /// <summary>
+    /// Like <see cref="DownloadAsync"/>, but the content is seekable and only the part that is read is downloaded.
+    /// </summary>
+    Task<StoredObject?> OpenSeekableAsync(string key, CancellationToken ct = default);
+
     /// <summary>Deletes the object. Deleting a missing object is not an error.</summary>
     Task DeleteAsync(string key, CancellationToken ct = default);
 }

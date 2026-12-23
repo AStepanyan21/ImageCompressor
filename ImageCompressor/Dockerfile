@@ -76,7 +76,7 @@ USER $APP_UID
 # Applies pending migrations (idempotent) and exits.
 ENTRYPOINT ["sh", "-c", "exec ./efbundle --connection \"$ConnectionStrings__ImageCompressorDb\""]
 
-# The API needs FFmpeg too: it checks uploaded videos and can host the processing itself.
+# FFmpeg compresses videos. The API has it too, because it can host the processing itself (Worker:Enabled).
 FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg \

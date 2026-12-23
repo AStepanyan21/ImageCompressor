@@ -57,6 +57,9 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-image_compressor}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-image_compressor_password}
+      # 12 hours (default 30 minutes): a message stays unacknowledged while its video is processed, and after
+      # this timeout RabbitMQ would give it to another worker. Must exceed Ffmpeg:Timeout.
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: -rabbit consumer_timeout 43200000
     ports:
       - "5672:5672"
       - "15672:15672"

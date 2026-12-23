@@ -25,11 +25,13 @@ internal static class VideoFormatDetector
     /// <summary>First atoms of old QuickTime files, which have no "ftyp".</summary>
     private static readonly HashSet<string> QuickTimeAtoms = ["moov", "mdat", "wide", "free", "skip"];
 
-    public static async Task<DetectedVideoFormat?> DetectAsync(string path, CancellationToken ct)
+    /// <summary>Reads the first bytes of <paramref name="input"/> and restores its position to the start.</summary>
+    public static async Task<DetectedVideoFormat?> DetectAsync(Stream input, CancellationToken ct)
     {
-        await using var input = File.OpenRead(path);
+        input.Position = 0;
         var header = new byte[HeaderSize];
         var read = await input.ReadAtLeastAsync(header, HeaderSize, throwOnEndOfStream: false, ct);
+        input.Position = 0;
         return Detect(header.AsSpan(0, read));
     }
 
