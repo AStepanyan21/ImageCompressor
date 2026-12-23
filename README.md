@@ -43,14 +43,14 @@ A full-stack web app for compressing and converting JPEG, PNG, WebP, AVIF, HEIC,
 - ⚙️ **Background processing**: the API stores the original and queues a job in RabbitMQ; a MassTransit consumer compresses or converts it. It runs inside the API or as a separate worker process.
 - ⚡ **Live status** over SignalR: queued → processing → done/failed, with polling as a fallback.
 - 🎚️ **Adjustable quality** from 1 to 100 using a slider (default 75 for compression, 90 for lossy conversion).
-- ↔️ **Before/after slider**: drag the divider with a mouse, a finger or the keyboard to compare the original with the result.
+- ↔️ **Before/after slider**: drag the divider with a mouse, a finger or the keyboard to compare the original with the result. Zoom in up to 800% (buttons, double-click, pinch, Ctrl + scroll or `+`/`-` keys) and move the image to inspect details.
 - 🖼️ **Separate compression and conversion histories** with thumbnails, status, sizes (and formats for conversions), savings and quality. Originals are kept and can be downloaded. Entries can be deleted together with their files. A full-screen viewer supports arrow-key navigation.
 - 📥 **Downloads** use the original file name (with a `-compressed` suffix for compressed images).
 - 🔐 **Accounts**: sign-up and login with an HttpOnly JWT cookie and server-side sessions in Redis.
 - 🔒 **Private storage**: images are streamed through the API with per-user access checks, so the bucket is never public.
 - 🌍 **English and Russian UI**, switchable at runtime. The choice is remembered.
 - 🌗 **Light and dark themes** follow the system setting. The layout is responsive down to phone screens.
-- 📦 **Large files**: uploads up to **4 GB** are streamed to disk and S3, never held in memory. Images are limited to 100 megapixels.
+- 📦 **Large files**: uploads up to **4 GB** are streamed to disk and S3, never held in memory, with a progress bar in the browser. Images are limited to 100 megapixels.
 
 ## Screenshots
 
@@ -402,7 +402,7 @@ The same checks run in GitHub Actions ([`.github/workflows/ci.yml`](.github/work
 
 - **Backend:** compression and conversion for each format (including HEIC and AVIF), metadata stripping, pixel limit, quality validation, broken and empty files, the processing consumer (compression, lossy and lossless conversion, bad input, deleted images, redelivery, retries), fault handling, response mapping, the upload size filter, password hashing and the auth service.
 - **Integration (real API + containers):** registration, login, logout and session revocation, cookie flags, compression and conversion through the queue up to the finished file, validation errors, history and its filter, access to other users' images, the 409 before completion, deletion of the record and both S3 objects, SignalR updates, and the transactional outbox (an upload is accepted while RabbitMQ is down; status steps go through the consumer outbox).
-- **Frontend:** the API client, login and registration forms, route guards, the compression and conversion pages with live status updates and polling, format and quality selection, separate histories, the 4 GB check, deletion, the before/after slider (mouse and keyboard), the image viewer and language switching.
+- **Frontend:** the API client, login and registration forms, route guards, the compression and conversion pages with live status updates and polling, format and quality selection, separate histories, the 4 GB check, deletion, the upload progress, the before/after slider (mouse, keyboard, zoom and panning), the image viewer and language switching.
 
 ## Project structure
 
@@ -455,5 +455,5 @@ ImageCompressor/
 - [x] Controller and integration tests
 - [x] Transactional outbox for queuing and status events
 - [x] Docker images for the API, the worker and migrations, the whole app in Docker Compose
-- [ ] Upload progress bar for large files
-- [ ] Zoom in the before/after slider for close inspection
+- [x] Upload progress bar for large files
+- [x] Zoom in the before/after slider for close inspection

@@ -1,9 +1,40 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { ApiError, AuthService, ImageService, NetworkError } from './api'
 import { jsonResponse, makeImage } from '../test/utils'
 
 function mockFetch(response: Response | Promise<Response>) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(response))
+}
+
+/** Minimal XMLHttpRequest: records the request and lets the test drive its events. */
+class FakeXhr {
+  static last: FakeXhr
+  upload: { onprogress?: (e: Partial<ProgressEvent>) => void; onload?: () => void } = {}
+  onload?: () => void
+  onerror?: () => void
+  status = 0
+  statusText = ''
+  responseText = ''
+  url = ''
+  body = new FormData()
+
+  constructor() {
+    FakeXhr.last = this
+  }
+
+  open(_method: string, url: string) {
+    this.url = url
+  }
+
+  send(body: FormData) {
+    this.body = body
+  }
+
+  respond(status: number, body: unknown) {
+    this.status = status
+    this.responseText = typeof body === 'string' ? body : JSON.stringify(body)
+    this.onload?.()
+  }
 }
 
 describe('AuthService', () => {
@@ -59,43 +90,71 @@ describe('AuthService', () => {
 })
 
 describe('ImageService', () => {
+  beforeEach(() => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('compress sends the file and quality as multipart form data', async () => {
     const image = makeImage()
-    const fetchMock = mockFetch(jsonResponse(image))
     const file = new File(['content'], 'photo.jpg', { type: 'image/jpeg' })
 
-    const result = await ImageService.compress(file, 40)
+    const result = ImageService.compress(file, 40)
+    const { url, body } = FakeXhr.last
+    FakeXhr.last.respond(202, image)
 
-    expect(result).toEqual(image)
-    const [url, init] = fetchMock.mock.calls[0]
+    await expect(result).resolves.toEqual(image)
     expect(url).toBe('/api/image/compress')
-    const body = init?.body as FormData
     expect(body.get('file')).toBeInstanceOf(File)
     expect((body.get('file') as File).name).toBe('photo.jpg')
     expect(body.get('quality')).toBe('40')
     expect(body.has('format')).toBe(false)
   })
 
-  it('convert sends the target format and quality', async () => {
-    const fetchMock = mockFetch(jsonResponse(makeImage({ operation: 'Convert', status: 'Pending' })))
+  it('convert sends the target format and quality', () => {
+    ImageService.convert(new File(['x'], 'photo.heic'), 'webp', 85)
 
-    await ImageService.convert(new File(['x'], 'photo.heic'), 'webp', 85)
-
-    const [url, init] = fetchMock.mock.calls[0]
+    const { url, body } = FakeXhr.last
     expect(url).toBe('/api/image/convert')
-    const body = init?.body as FormData
     expect(body.get('format')).toBe('webp')
     expect(body.get('quality')).toBe('85')
   })
 
-  it('convert omits quality for lossless formats', async () => {
-    const fetchMock = mockFetch(jsonResponse(makeImage({ operation: 'Convert', status: 'Pending' })))
+  it('convert omits quality for lossless formats', () => {
+    ImageService.convert(new File(['x'], 'photo.jpg'), 'png')
 
-    await ImageService.convert(new File(['x'], 'photo.jpg'), 'png')
-
-    const body = fetchMock.mock.calls[0][1]?.body as FormData
+    const { body } = FakeXhr.last
     expect(body.get('format')).toBe('png')
     expect(body.has('quality')).toBe(false)
+  })
+
+  it('reports the upload progress', () => {
+    const onProgress = vi.fn()
+    ImageService.compress(new File(['x'], 'photo.jpg'), 75, onProgress)
+
+    FakeXhr.last.upload.onprogress?.({ lengthComputable: true, loaded: 25, total: 100 })
+    FakeXhr.last.upload.onprogress?.({ lengthComputable: false, loaded: 30, total: 0 })
+    FakeXhr.last.upload.onload?.()
+
+    expect(onProgress.mock.calls).toEqual([[0.25], [1]])
+  })
+
+  it('upload errors keep the status and the server message', async () => {
+    const rejected = ImageService.compress(new File(['x'], 'photo.jpg'), 75)
+    FakeXhr.last.respond(413, { message: 'Too large' })
+    await expect(rejected).rejects.toMatchObject({ name: 'ApiError', status: 413, message: 'Too large' })
+
+    const badGateway = ImageService.compress(new File(['x'], 'photo.jpg'), 75)
+    FakeXhr.last.respond(502, '<html>Bad gateway</html>')
+    await expect(badGateway).rejects.toMatchObject({ name: 'ApiError', status: 502 })
+  })
+
+  it('upload throws NetworkError when the connection is lost', async () => {
+    const result = ImageService.compress(new File(['x'], 'photo.jpg'), 75)
+    FakeXhr.last.onerror?.()
+    await expect(result).rejects.toBeInstanceOf(NetworkError)
   })
 
   it('list filters by operation', async () => {

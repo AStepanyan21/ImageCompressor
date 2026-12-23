@@ -500,6 +500,32 @@
   accent-color: var(--accent);
 }
 
+/* ---------- Upload progress ---------- */
+
+.upload-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.upload-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.upload-progress-text {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-progress-text strong {
+  color: var(--text-h);
+}
+
 /* ---------- Result ---------- */
 
 .result-header {
@@ -512,9 +538,15 @@
 
 
 
+.image-compare-widget {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
 .image-compare {
   position: relative;
-  align-self: center;
   max-width: 100%;
   overflow: hidden;
   border-radius: var(--radius-small);
@@ -527,11 +559,22 @@
   touch-action: pan-y;
 }
 
+.image-compare.zoomed {
+  cursor: grab;
+  /* Every drag moves the zoomed image. */
+  touch-action: none;
+}
+
+.image-compare.zoomed.dragging {
+  cursor: grabbing;
+}
+
 .image-compare-img {
   display: block;
   max-width: 100%;
   max-height: 70svh;
   pointer-events: none;
+  transform-origin: 0 0;
 }
 
 .image-compare-before {
@@ -570,6 +613,14 @@
   background: #fff;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
   outline: none;
+  cursor: ew-resize;
+}
+
+/* A wider grab area: with zoom only the divider itself can be dragged, not the whole image. */
+.image-compare-handle::before {
+  content: '';
+  position: absolute;
+  inset: 0 -12px;
 }
 
 .image-compare-knob {
@@ -599,6 +650,24 @@
 .image-compare-handle:focus-visible .image-compare-knob {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
+}
+
+.image-compare-zoom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.image-compare-zoom button {
+  min-width: 40px;
+}
+
+.image-compare-zoom-level {
+  font-variant-numeric: tabular-nums;
+}
+
+.image-compare-widget .hint {
+  text-align: center;
 }
 
 .comparison-sizes {
