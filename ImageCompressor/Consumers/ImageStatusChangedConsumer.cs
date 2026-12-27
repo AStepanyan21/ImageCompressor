@@ -13,7 +13,7 @@ namespace ImageCompressor.Consumers;
 /// </summary>
 public class ImageStatusChangedConsumer(
     IProcessedImageRepository repository,
-    IHubContext<ImageHub> hubContext) : IConsumer<ImageStatusChanged>
+    IHubContext<ProcessingHub> hubContext) : IConsumer<ImageStatusChanged>
 {
     public async Task Consume(ConsumeContext<ImageStatusChanged> context)
     {
@@ -24,6 +24,6 @@ public class ImageStatusChangedConsumer(
 
         await hubContext.Clients
             .User(image.UserId.ToString())
-            .SendAsync(ImageHub.ImageUpdatedMethod, image.ToResponse(), context.CancellationToken);
+            .SendAsync(ProcessingHub.ImageUpdatedMethod, image.ToResponse(), context.CancellationToken);
     }
 }

@@ -1,11 +1,10 @@
 using ImageCompressor.Authorization.Data;
 using ImageCompressor.Authorization.Services;
-using ImageCompressor.EntityFramework.DAO;
+using ImageCompressor.EntityFramework.Data;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Exceptions;
 using ImageCompressor.Models.Request;
-using ImageCompressor.Models.Response;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -14,7 +13,7 @@ namespace ImageCompressor.Tests.Authorization;
 public class AuthServiceTests
 {
     private readonly Mock<IUserRepository> _userRepositoryMock;
-    private readonly Mock<ICacheService> _cacheServiceMock;
+    private readonly Mock<IUserSessionService> _sessionServiceMock;
     private readonly Mock<IJwtTokenService> _jwtTokenServiceMock;
     private readonly PasswordHashService _passwordHashService = new();
     private readonly AuthService _authService;
@@ -22,11 +21,11 @@ public class AuthServiceTests
     public AuthServiceTests()
     {
         _userRepositoryMock = new Mock<IUserRepository>();
-        _cacheServiceMock = new Mock<ICacheService>();
+        _sessionServiceMock = new Mock<IUserSessionService>();
         _jwtTokenServiceMock = new Mock<IJwtTokenService>();
         
         _authService = new AuthService(
-            _cacheServiceMock.Object,
+            _sessionServiceMock.Object,
             _userRepositoryMock.Object,
             _jwtTokenServiceMock.Object,
             _passwordHashService,
@@ -77,7 +76,7 @@ public class AuthServiceTests
             It.Is<CreateUserData>(d => d.HashedPassword != "password123"
                                        && _passwordHashService.Verify(d.HashedPassword, "password123") == PasswordCheckResult.Success),
             It.IsAny<CancellationToken>()), Times.Once);
-        _cacheServiceMock.Verify(c => c.SetUserSessionAsync(It.IsAny<string>(), It.IsAny<UserSessionData>(), It.IsAny<CancellationToken>()), Times.Once);
+        _sessionServiceMock.Verify(c => c.SetAsync(It.IsAny<string>(), It.IsAny<UserSessionData>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -92,7 +91,7 @@ public class AuthServiceTests
         };
 
         // Act & Assert
-        await Assert.ThrowsAsync<BaseExceptions>(() => _authService.Register(request));
+        await Assert.ThrowsAsync<ApiException>(() => _authService.Register(request));
     }
 
     [Fact]
@@ -151,7 +150,7 @@ public class AuthServiceTests
             .ReturnsAsync(user);
 
         // Act & Assert
-        await Assert.ThrowsAsync<BaseExceptions>(() => _authService.Login(request));
+        await Assert.ThrowsAsync<ApiException>(() => _authService.Login(request));
     }
 
     [Fact]
@@ -166,10 +165,10 @@ public class AuthServiceTests
 
         _userRepositoryMock
             .Setup(r => r.GetUserByUsername("missing", It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new BaseExceptions("User not found", 404));
+            .ThrowsAsync(new ApiException("User not found", 404));
 
         // Act & Assert
-        var ex = await Assert.ThrowsAsync<BaseExceptions>(() => _authService.Login(request));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => _authService.Login(request));
         Assert.Equal(401, ex.StatusCode);
         Assert.Equal("Invalid username or password", ex.Message);
     }
@@ -186,7 +185,7 @@ public class AuthServiceTests
         };
 
         // Act & Assert
-        var ex = await Assert.ThrowsAsync<BaseExceptions>(() => _authService.Register(request));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => _authService.Register(request));
         Assert.Equal(400, ex.StatusCode);
         _userRepositoryMock.Verify(r => r.CreateUser(It.IsAny<CreateUserData>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -201,17 +200,17 @@ public class AuthServiceTests
         await _authService.Logout(sessionId);
 
         // Assert
-        _cacheServiceMock.Verify(c => c.RemoveUserSessionAsync(sessionId, It.IsAny<CancellationToken>()), Times.Once);
+        _sessionServiceMock.Verify(c => c.RemoveAsync(sessionId, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task Logout_WithNullSessionId_DoesNotCallCache()
+    public async Task Logout_WithNullSessionId_DoesNotTouchSessions()
     {
         // Act
         await _authService.Logout(null);
 
         // Assert
-        _cacheServiceMock.Verify(c => c.RemoveUserSessionAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _sessionServiceMock.Verify(c => c.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -243,7 +242,7 @@ public class AuthServiceTests
     {
         SetupUser(new User { UserId = 7, Username = "legacy", HashedPassword = LegacySha256Hash("password123") });
 
-        var ex = await Assert.ThrowsAsync<BaseExceptions>(() =>
+        var ex = await Assert.ThrowsAsync<ApiException>(() =>
             _authService.Login(new UserLoginRequestData { Username = "legacy", Password = "wrong" }));
 
         Assert.Equal(401, ex.StatusCode);

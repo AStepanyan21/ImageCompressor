@@ -1,4 +1,3 @@
-using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Messaging.Contracts;
 using MassTransit;
@@ -37,16 +36,8 @@ internal class ProcessImageFaultConsumer(
         logger.LogError("{Step} of image {ImageId} failed after retries: {Exceptions}", typeof(T).Name, imageId,
             string.Join("; ", context.Message.Exceptions.Select(e => $"{e.ExceptionType}: {e.Message}")));
 
-        var image = await repository.FindProcessedImage(imageId, context.CancellationToken);
-        if (image is null)
-            return;
-
         if (await repository.MarkFailed(imageId, ErrorMessage, context.CancellationToken))
-        {
-            await context.Publish(
-                new ImageStatusChanged(imageId, image.UserId, nameof(ImageProcessingStatus.Failed)),
-                context.CancellationToken);
-        }
+            await context.Publish(new ImageStatusChanged(imageId), context.CancellationToken);
     }
 }
 

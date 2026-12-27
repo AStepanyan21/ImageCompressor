@@ -1,4 +1,4 @@
-namespace ImageCompressor.Helpers;
+namespace ImageCompressor.Services;
 
 internal static class FileNames
 {

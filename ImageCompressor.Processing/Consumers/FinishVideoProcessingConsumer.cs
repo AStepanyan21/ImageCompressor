@@ -1,4 +1,4 @@
-using ImageCompressor.EntityFramework.DAO;
+using ImageCompressor.EntityFramework.Data;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Messaging.Contracts;
 using ImageCompressor.Storage.Interfaces;

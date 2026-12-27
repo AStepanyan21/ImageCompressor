@@ -1,5 +1,6 @@
-﻿using ImageCompressor.Core.Services;
+﻿using ImageCompressor.Core.Images;
 using ImageCompressor.Core.Video;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -13,10 +14,11 @@ public static class ServiceExtensions
         return services;
     }
 
-    /// <summary>Needs the ffmpeg and ffprobe executables; the host binds <see cref="FfmpegOptions"/>.</summary>
-    public static IServiceCollection AddVideoCompressionService(this IServiceCollection services)
+    /// <summary>Needs the ffmpeg and ffprobe executables (section <see cref="FfmpegOptions.SectionName"/>).</summary>
+    public static IServiceCollection AddVideoCompressionService(
+        this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddOptions<FfmpegOptions>();
+        services.Configure<FfmpegOptions>(configuration.GetSection(FfmpegOptions.SectionName));
         services.TryAddScoped<IVideoCompressionService, VideoCompressionService>();
         return services;
     }

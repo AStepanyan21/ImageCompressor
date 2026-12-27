@@ -1,7 +1,7 @@
 using ImageCompressor.Exceptions;
 using ImageMagick;
 
-namespace ImageCompressor.Core.Services;
+namespace ImageCompressor.Core.Images;
 
 /// <summary>
 /// Decodes and encodes every format with ImageMagick (Magick.NET, Apache 2.0). The input format always comes from
@@ -25,7 +25,7 @@ internal class ImageCompressionService : IImageCompressionService
     {
         var quality = options.Quality;
         if (quality is < CompressionQuality.Min or > CompressionQuality.Max)
-            throw new BaseExceptions(
+            throw new ApiException(
                 $"Quality must be between {CompressionQuality.Min} and {CompressionQuality.Max}", 400);
         if (!output.CanSeek || !output.CanWrite)
             throw new ArgumentException("Output stream must be seekable and writable", nameof(output));
@@ -64,10 +64,10 @@ internal class ImageCompressionService : IImageCompressionService
         if (!input.CanSeek)
             throw new ArgumentException("Input stream must be seekable", nameof(input));
         if (input.Length == 0)
-            throw new BaseExceptions("File is empty", 400);
+            throw new ApiException("File is empty", 400);
 
         var format = await ImageFormatDetector.DetectAsync(input, ct)
-                     ?? throw new BaseExceptions(NotSupportedMessage, 400);
+                     ?? throw new ApiException(NotSupportedMessage, 400);
 
         uint width, height;
         try
@@ -78,7 +78,7 @@ internal class ImageCompressionService : IImageCompressionService
         }
         catch (MagickException)
         {
-            throw new BaseExceptions(NotSupportedMessage, 400);
+            throw new ApiException(NotSupportedMessage, 400);
         }
         finally
         {
@@ -86,7 +86,7 @@ internal class ImageCompressionService : IImageCompressionService
         }
 
         if ((long)width * height > ImageLimits.MaxPixels)
-            throw new BaseExceptions(
+            throw new ApiException(
                 $"Image is too large: maximum is {ImageLimits.MaxPixels / 1_000_000} megapixels", 400);
 
         return (new ImageFileInfo(format.ContentType, format.FileExtension, (int)width, (int)height), format);
@@ -115,13 +115,13 @@ internal class ImageCompressionService : IImageCompressionService
         catch (MagickException)
         {
             frames.Dispose();
-            throw new BaseExceptions(NotSupportedMessage, 400);
+            throw new ApiException(NotSupportedMessage, 400);
         }
 
         if (frames.Count == 0)
         {
             frames.Dispose();
-            throw new BaseExceptions(NotSupportedMessage, 400);
+            throw new ApiException(NotSupportedMessage, 400);
         }
 
         // Animation frames may only store the changed area; expand them to full frames before editing.
@@ -211,7 +211,7 @@ internal class ImageCompressionService : IImageCompressionService
         catch (MagickException)
         {
             // E.g. the image does not fit the target format's limits (WebP is at most 16383 px per side).
-            throw new BaseExceptions($"The image cannot be saved as {target.ToName().ToUpperInvariant()}", 400);
+            throw new ApiException($"The image cannot be saved as {target.ToName().ToUpperInvariant()}", 400);
         }
     }
 

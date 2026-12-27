@@ -5,7 +5,7 @@ namespace ImageCompressor.Tests.Api;
 
 public class ImageResponseMapperTests
 {
-    private static ProcessedImage Image(ImageProcessingStatus status, string? storageKey, string? originalKey) => new()
+    private static ProcessedImage Image(ProcessingStatus status, string? storageKey, string? originalKey) => new()
     {
         ProcessedImageId = 9,
         Status = status,
@@ -18,7 +18,7 @@ public class ImageResponseMapperTests
     [Fact]
     public void Pending_HasNoResultUrls_ButLinksOriginal()
     {
-        var response = Image(ImageProcessingStatus.Pending, null, "originals/1/a.png").ToResponse();
+        var response = Image(ProcessingStatus.Pending, null, "originals/1/a.png").ToResponse();
 
         Assert.Equal("Pending", response.Status);
         Assert.Null(response.Url);
@@ -32,7 +32,7 @@ public class ImageResponseMapperTests
     [Fact]
     public void Completed_LegacyImageWithoutOriginal()
     {
-        var response = Image(ImageProcessingStatus.Completed, "compressed/1/a.png", null).ToResponse();
+        var response = Image(ProcessingStatus.Completed, "compressed/1/a.png", null).ToResponse();
 
         Assert.Equal("/api/image/9/content", response.Url);
         Assert.Equal("/api/image/9/content?download=true", response.DownloadUrl);
@@ -45,7 +45,7 @@ public class ImageResponseMapperTests
     [InlineData(ImageOperation.Convert, "Convert")]
     public void ExposesOperation(ImageOperation operation, string expected)
     {
-        var image = Image(ImageProcessingStatus.Completed, "converted/1/a.webp", "originals/1/a.png");
+        var image = Image(ProcessingStatus.Completed, "converted/1/a.webp", "originals/1/a.png");
         image.Operation = operation;
 
         Assert.Equal(expected, image.ToResponse().Operation);
@@ -54,7 +54,7 @@ public class ImageResponseMapperTests
     [Fact]
     public void Failed_ExposesErrorMessage()
     {
-        var response = Image(ImageProcessingStatus.Failed, null, "originals/1/a.png").ToResponse();
+        var response = Image(ProcessingStatus.Failed, null, "originals/1/a.png").ToResponse();
 
         Assert.Equal("Failed", response.Status);
         Assert.Equal("boom", response.ErrorMessage);

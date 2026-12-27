@@ -1,4 +1,4 @@
-namespace ImageCompressor.Core.Services;
+namespace ImageCompressor.Core.Images;
 
 /// <summary>Formats an image can be converted to.</summary>
 public enum OutputFormat

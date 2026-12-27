@@ -15,9 +15,9 @@ public class UserSessionMiddleware(RequestDelegate next)
             var sessionId = context.User.FindFirst("SessionId")?.Value;
             if (!string.IsNullOrEmpty(sessionId))
             {
-                var cacheService = context.RequestServices.GetRequiredService<ICacheService>();
+                var sessionService = context.RequestServices.GetRequiredService<IUserSessionService>();
 
-                var session = await cacheService.GetUserSessionAsync<UserSessionData>(sessionId);
+                var session = await sessionService.GetAsync(sessionId);
                 if (session != null)
                 {
                     if (context.User.Identity is ClaimsIdentity identity)

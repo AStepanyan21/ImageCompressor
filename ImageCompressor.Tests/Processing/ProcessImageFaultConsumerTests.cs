@@ -1,4 +1,3 @@
-using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Messaging.Contracts;
 using ImageCompressor.Processing.Consumers;
@@ -25,10 +24,8 @@ public class ProcessImageFaultConsumerTests
         return context;
     }
 
-    private void SetupFailable(ImageProcessingStatus status, bool markFailed)
+    private void SetupFailable(bool markFailed)
     {
-        _repository.Setup(r => r.FindProcessedImage(5, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessedImage { ProcessedImageId = 5, UserId = 3, Status = status });
         _repository.Setup(r => r.MarkFailed(5, ProcessImageFaultConsumer.ErrorMessage, It.IsAny<CancellationToken>()))
             .ReturnsAsync(markFailed);
     }
@@ -36,18 +33,18 @@ public class ProcessImageFaultConsumerTests
     [Fact]
     public async Task Consume_MarksImageFailedAndNotifies()
     {
-        SetupFailable(ImageProcessingStatus.Processing, markFailed: true);
+        SetupFailable(markFailed: true);
         var context = FaultContext(new ProcessImage(5));
 
         await CreateConsumer().Consume(context.Object);
 
-        Assert.Equal(new ImageStatusChanged(5, 3, "Failed"), Assert.Single(context.Published));
+        Assert.Equal(new ImageStatusChanged(5), Assert.Single(context.Published));
     }
 
     [Fact]
     public async Task Consume_HandlesFaultsOfEveryStep()
     {
-        SetupFailable(ImageProcessingStatus.Processing, markFailed: true);
+        SetupFailable(markFailed: true);
         var consumer = CreateConsumer();
 
         await consumer.Consume(FaultContext(new RunImageProcessing(5)).Object);
@@ -59,25 +56,13 @@ public class ProcessImageFaultConsumerTests
     }
 
     [Fact]
-    public async Task Consume_AlreadyCompleted_DoesNotNotify()
+    public async Task Consume_AlreadyFinishedOrDeleted_DoesNotNotify()
     {
-        SetupFailable(ImageProcessingStatus.Completed, markFailed: false);
+        SetupFailable(markFailed: false);
         var context = FaultContext(new ProcessImage(5));
 
         await CreateConsumer().Consume(context.Object);
 
-        Assert.Empty(context.Published);
-    }
-
-    [Fact]
-    public async Task Consume_DeletedImage_DoesNothing()
-    {
-        _repository.Setup(r => r.FindProcessedImage(5, It.IsAny<CancellationToken>())).ReturnsAsync((ProcessedImage?)null);
-        var context = FaultContext(new ProcessImage(5));
-
-        await CreateConsumer().Consume(context.Object);
-
-        _repository.Verify(r => r.MarkFailed(It.IsAny<uint>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Empty(context.Published);
     }
 }

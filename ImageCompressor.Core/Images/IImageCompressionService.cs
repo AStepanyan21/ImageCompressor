@@ -1,4 +1,4 @@
-﻿namespace ImageCompressor.Core.Services;
+﻿namespace ImageCompressor.Core.Images;
 
 public interface IImageCompressionService
 {
@@ -7,7 +7,7 @@ public interface IImageCompressionService
     /// </summary>
     /// <param name="input">Seekable source stream. Its position is restored to the start.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <exception cref="ImageCompressor.Exceptions.BaseExceptions">400 for empty, unsupported or too large images.</exception>
+    /// <exception cref="ImageCompressor.Exceptions.ApiException">400 for empty, unsupported or too large images.</exception>
     Task<ImageFileInfo> IdentifyAsync(Stream input, CancellationToken ct = default);
 
     /// <summary>

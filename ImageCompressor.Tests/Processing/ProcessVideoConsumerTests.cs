@@ -27,7 +27,7 @@ public sealed class ProcessVideoConsumerTests : IDisposable
 
     public ProcessVideoConsumerTests()
     {
-        SetupVideo(ImageProcessingStatus.Processing);
+        SetupVideo(ProcessingStatus.Processing);
         _repository.Setup(r => r.UpdateProgress(VideoId, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         _storage.Setup(s => s.DownloadAsync("videos/originals/7/in.mov", It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new StoredObject(new MemoryStream("original"u8.ToArray()), "video/quicktime", 8));
@@ -38,7 +38,7 @@ public sealed class ProcessVideoConsumerTests : IDisposable
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
-    private void SetupVideo(ImageProcessingStatus status) =>
+    private void SetupVideo(ProcessingStatus status) =>
         _repository.Setup(r => r.FindProcessedVideo(VideoId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessedVideo
             {
@@ -154,7 +154,7 @@ public sealed class ProcessVideoConsumerTests : IDisposable
     [Fact]
     public async Task BadVideo_IsReportedAsFailed()
     {
-        _compressor.Work = (_, _) => throw new BaseExceptions("Video is too long", 400);
+        _compressor.Work = (_, _) => throw new ApiException("Video is too long", 400);
         await CreateConsumer().Consume(_context.Object);
         Assert.Equal(new VideoProcessingFailed(VideoId, "Video is too long"), Assert.Single(_context.Sent).Message);
         Assert.Empty(Directory.GetFiles(_directory));
@@ -186,9 +186,9 @@ public sealed class ProcessVideoConsumerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ImageProcessingStatus.Completed)]
-    [InlineData(ImageProcessingStatus.Failed)]
-    public async Task FinishedVideo_IsSkipped(ImageProcessingStatus status)
+    [InlineData(ProcessingStatus.Completed)]
+    [InlineData(ProcessingStatus.Failed)]
+    public async Task FinishedVideo_IsSkipped(ProcessingStatus status)
     {
         SetupVideo(status);
         await CreateConsumer().Consume(_context.Object);

@@ -1,6 +1,6 @@
 using ImageCompressor.EntityFramework.Models;
 
-namespace ImageCompressor.EntityFramework.DAO;
+namespace ImageCompressor.EntityFramework.Data;
 
 /// <summary>A new upload waiting for processing.</summary>
 public class ProcessedImageData

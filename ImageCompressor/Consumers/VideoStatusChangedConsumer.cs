@@ -10,7 +10,7 @@ namespace ImageCompressor.Consumers;
 /// <summary>Forwards status and progress of videos to their owners; see <see cref="ImageStatusChangedConsumer"/>.</summary>
 public class VideoStatusChangedConsumer(
     IProcessedVideoRepository repository,
-    IHubContext<ImageHub> hubContext) : IConsumer<VideoStatusChanged>
+    IHubContext<ProcessingHub> hubContext) : IConsumer<VideoStatusChanged>
 {
     public async Task Consume(ConsumeContext<VideoStatusChanged> context)
     {
@@ -20,6 +20,6 @@ public class VideoStatusChangedConsumer(
 
         await hubContext.Clients
             .User(video.UserId.ToString())
-            .SendAsync(ImageHub.VideoUpdatedMethod, video.ToResponse(), context.CancellationToken);
+            .SendAsync(ProcessingHub.VideoUpdatedMethod, video.ToResponse(), context.CancellationToken);
     }
 }

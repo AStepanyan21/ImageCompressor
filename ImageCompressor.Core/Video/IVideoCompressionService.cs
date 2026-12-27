@@ -6,13 +6,13 @@ public interface IVideoCompressionService
     /// <summary>
     /// Quick check by the file signature, without FFmpeg. The stream must be seekable; its position is restored to the start.
     /// </summary>
-    /// <exception cref="ImageCompressor.Exceptions.BaseExceptions">400 when the file is not a supported container.</exception>
+    /// <exception cref="ImageCompressor.Exceptions.ApiException">400 when the file is not a supported container.</exception>
     Task<VideoFormatInfo> DetectFormatAsync(Stream input, CancellationToken ct = default);
 
     /// <summary>
     /// Reads only the container headers: checks that the file is a supported video and is within <see cref="VideoLimits"/>.
     /// </summary>
-    /// <exception cref="ImageCompressor.Exceptions.BaseExceptions">400 for empty, unsupported, too long or too large videos.</exception>
+    /// <exception cref="ImageCompressor.Exceptions.ApiException">400 for empty, unsupported, too long or too large videos.</exception>
     Task<VideoFileInfo> IdentifyAsync(string inputPath, CancellationToken ct = default);
 
     /// <summary>
@@ -24,7 +24,7 @@ public interface IVideoCompressionService
     /// <param name="progress">
     /// Receives the processed share from 0 to 1, about twice a second. Not called when the duration is unknown.
     /// </param>
-    /// <exception cref="ImageCompressor.Exceptions.BaseExceptions">400 when the video cannot be processed; do not retry.</exception>
+    /// <exception cref="ImageCompressor.Exceptions.ApiException">400 when the video cannot be processed; do not retry.</exception>
     Task<VideoCompressionResult> CompressAsync(
         string inputPath,
         string outputPath,

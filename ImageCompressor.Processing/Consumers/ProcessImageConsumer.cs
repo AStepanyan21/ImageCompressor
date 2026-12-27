@@ -1,10 +1,11 @@
-using ImageCompressor.Core.Services;
+using ImageCompressor.Core.Images;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Exceptions;
 using ImageCompressor.Messaging.Contracts;
-using ImageCompressor.Storage.Interfaces;
 using ImageCompressor.Processing.Options;
+using ImageCompressor.Storage;
+using ImageCompressor.Storage.Interfaces;
 using MassTransit;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -40,7 +41,7 @@ internal class ProcessImageConsumer(
             return;
         }
 
-        if (image.Status != ImageProcessingStatus.Processing)
+        if (image.Status != ProcessingStatus.Processing)
         {
             // A redelivery after the image was already finished.
             logger.LogInformation("Image {ImageId} is already {Status}, skipping", imageId, image.Status);
@@ -78,15 +79,16 @@ internal class ProcessImageConsumer(
             var options = new CompressionOptions(image.Quality ?? CompressionQuality.Max, ParseTarget(image));
             result = await compressor.CompressAsync(input, output, options, ct);
         }
-        catch (BaseExceptions ex)
+        catch (ApiException ex)
         {
             // Bad input (not an image, too many pixels, ...): retrying will not help.
             await Fail(context, image, ex.Message);
             return;
         }
 
-        var folder = image.Operation == ImageOperation.Convert ? "converted" : "compressed";
-        var storageKey = $"{folder}/{image.UserId}/{Guid.NewGuid():N}{result.FileExtension}";
+        var storageKey = image.Operation == ImageOperation.Convert
+            ? StorageKeys.ConvertedImage(image.UserId, result.FileExtension)
+            : StorageKeys.CompressedImage(image.UserId, result.FileExtension);
         output.Position = 0;
         await storage.UploadAsync(storageKey, output, result.ContentType, ct);
 

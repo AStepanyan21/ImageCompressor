@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
-using ImageCompressor.Core.Services;
+using ImageCompressor.Core.Images;
 using ImageCompressor.Exceptions;
 using ImageMagick;
 
@@ -177,14 +177,14 @@ public class ImageCompressionServiceTests
         using var image = CreateNoisyImage(4, 4);
         var original = Encode(image, MagickFormat.Png);
 
-        var ex = await Assert.ThrowsAsync<BaseExceptions>(() => CompressAsync(original, quality));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => CompressAsync(original, quality));
         Assert.Equal(400, ex.StatusCode);
     }
 
     [Fact]
     public async Task CompressAsync_InvalidImage_ThrowsBadRequest()
     {
-        var ex = await Assert.ThrowsAsync<BaseExceptions>(() => CompressAsync([0x00, 0x01, 0x02, 0x03]));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => CompressAsync([0x00, 0x01, 0x02, 0x03]));
         Assert.Equal(400, ex.StatusCode);
     }
 
@@ -194,14 +194,14 @@ public class ImageCompressionServiceTests
         using var image = CreateNoisyImage();
         var png = Encode(image, MagickFormat.Png);
 
-        var ex = await Assert.ThrowsAsync<BaseExceptions>(() => CompressAsync(png[..40]));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => CompressAsync(png[..40]));
         Assert.Equal(400, ex.StatusCode);
     }
 
     [Fact]
     public async Task CompressAsync_EmptyStream_ThrowsBadRequest()
     {
-        var ex = await Assert.ThrowsAsync<BaseExceptions>(() => CompressAsync([]));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => CompressAsync([]));
         Assert.Equal(400, ex.StatusCode);
     }
 
@@ -377,7 +377,7 @@ public class ImageCompressionServiceTests
         // 10001 x 10000 > 100 MP; only the header is read, so the huge image is never decoded.
         using var input = new MemoryStream(BlankGrayscalePng(10_001, 10_000));
 
-        var ex = await Assert.ThrowsAsync<BaseExceptions>(() => CreateService().IdentifyAsync(input));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => CreateService().IdentifyAsync(input));
         Assert.Equal(400, ex.StatusCode);
         Assert.Contains("megapixels", ex.Message);
     }
@@ -391,7 +391,7 @@ public class ImageCompressionServiceTests
     {
         using var input = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(content));
 
-        var ex = await Assert.ThrowsAsync<BaseExceptions>(() => CreateService().IdentifyAsync(input));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => CreateService().IdentifyAsync(input));
         Assert.Equal(400, ex.StatusCode);
     }
 

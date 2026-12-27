@@ -50,7 +50,7 @@ internal class VideoCompressionService(IOptions<FfmpegOptions> options, ILogger<
         // FFmpeg may also "succeed" without a single frame, when nothing in a damaged file could be decoded.
         var encoded = await ProbeAsync(outputPath, VideoFormatDetector.Mp4, ct);
         if (encoded is null)
-            throw new BaseExceptions("Video could not be processed", 400);
+            throw new ApiException("Video could not be processed", 400);
 
         var originalSize = new FileInfo(inputPath).Length;
         var compressedSize = new FileInfo(outputPath).Length;
@@ -70,9 +70,9 @@ internal class VideoCompressionService(IOptions<FfmpegOptions> options, ILogger<
     {
         var size = new FileInfo(path).Length;
         if (size == 0)
-            throw new BaseExceptions("File is empty", 400);
+            throw new ApiException("File is empty", 400);
         if (size > VideoLimits.MaxFileSize)
-            throw new BaseExceptions("File is too large. The maximum size is 4 GB", 400);
+            throw new ApiException("File is too large. The maximum size is 4 GB", 400);
 
         DetectedVideoFormat format;
         await using (var input = File.OpenRead(path))
@@ -81,18 +81,18 @@ internal class VideoCompressionService(IOptions<FfmpegOptions> options, ILogger<
         }
 
         var probe = await ProbeAsync(path, format, ct)
-            ?? throw new BaseExceptions(UnsupportedMessage, 400);
+            ?? throw new ApiException(UnsupportedMessage, 400);
 
         if ((long)probe.Width * probe.Height > VideoLimits.MaxPixels)
-            throw new BaseExceptions("Video resolution is too high. The maximum is 4K", 400);
+            throw new ApiException("Video resolution is too high. The maximum is 4K", 400);
         if (probe.Duration > VideoLimits.MaxDuration)
-            throw new BaseExceptions(TooLongMessage, 400);
+            throw new ApiException(TooLongMessage, 400);
 
         return (format, probe);
     }
 
     private static async Task<DetectedVideoFormat> DetectAsync(Stream input, CancellationToken ct) =>
-        await VideoFormatDetector.DetectAsync(input, ct) ?? throw new BaseExceptions(UnsupportedMessage, 400);
+        await VideoFormatDetector.DetectAsync(input, ct) ?? throw new ApiException(UnsupportedMessage, 400);
 
     private async Task<VideoProbe?> ProbeAsync(string path, DetectedVideoFormat format, CancellationToken ct)
     {
@@ -118,7 +118,7 @@ internal class VideoCompressionService(IOptions<FfmpegOptions> options, ILogger<
         // The duration in the header may be missing or wrong, so the limit is checked against the real one too.
         // A second of tolerance: the audio track may be slightly longer.
         if (time > VideoLimits.MaxDuration + TimeSpan.FromSeconds(1))
-            throw new BaseExceptions(TooLongMessage, 400);
+            throw new ApiException(TooLongMessage, 400);
 
         if (duration is { } total)
             progress?.Report(Math.Min(1, time / total));
@@ -131,7 +131,7 @@ internal class VideoCompressionService(IOptions<FfmpegOptions> options, ILogger<
         // Problems of this machine, not of the video: a retry may help.
         if (result.ExitCode == KilledExitCode || result.Error.Contains("No space left on device", StringComparison.Ordinal))
             return new InvalidOperationException($"ffmpeg failed with exit code {result.ExitCode}: {result.Error}");
-        return new BaseExceptions("Video could not be processed", 400);
+        return new ApiException("Video could not be processed", 400);
     }
 
     private static async Task<ProcessResult> RunAsync(
@@ -145,7 +145,7 @@ internal class VideoCompressionService(IOptions<FfmpegOptions> options, ILogger<
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new BaseExceptions("Video processing took too long", 400);
+            throw new ApiException("Video processing took too long", 400);
         }
     }
 }

@@ -4,6 +4,7 @@ using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Exceptions;
 using ImageCompressor.Messaging.Contracts;
 using ImageCompressor.Processing.Options;
+using ImageCompressor.Storage;
 using ImageCompressor.Storage.Interfaces;
 using MassTransit;
 using Microsoft.Extensions.Hosting;
@@ -37,7 +38,7 @@ internal class ProcessVideoConsumer(
         var videoId = context.Message.VideoId;
 
         var video = await repository.FindProcessedVideo(videoId, ct);
-        if (video?.Status != ImageProcessingStatus.Processing)
+        if (video?.Status != ProcessingStatus.Processing)
         {
             logger.LogInformation("Video {VideoId} is already finished or deleted, skipping", videoId);
             return;
@@ -65,7 +66,7 @@ internal class ProcessVideoConsumer(
             DeleteFiles(inputPath, outputPath);
             await Task.Delay(Timeout.Infinite, ct);
         }
-        catch (BaseExceptions ex)
+        catch (ApiException ex)
         {
             // Bad input (not a video, too long, ...): retrying will not help.
             logger.LogWarning("Video {VideoId} failed: {Error}", videoId, ex.Message);
@@ -152,7 +153,7 @@ internal class ProcessVideoConsumer(
     private async Task DownloadOriginal(ProcessedVideo video, string path, CancellationToken ct)
     {
         var stored = await storage.DownloadAsync(video.OriginalStorageKey, ct)
-                     ?? throw new BaseExceptions("Original file is missing", 404);
+                     ?? throw new ApiException("Original file is missing", 404);
         await using var content = stored.Content;
         await using var file = new FileStream(
             path, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 81920, FileOptions.Asynchronous);
@@ -163,7 +164,7 @@ internal class ProcessVideoConsumer(
     {
         var ct = context.CancellationToken;
         var (source, compressed) = result;
-        var storageKey = $"videos/compressed/{video.UserId}/{Guid.NewGuid():N}{compressed.FileExtension}";
+        var storageKey = StorageKeys.CompressedVideo(video.UserId, compressed.FileExtension);
         await using (var output = File.OpenRead(path))
         {
             await storage.UploadAsync(storageKey, output, compressed.ContentType, ct);
@@ -250,7 +251,7 @@ internal class ProcessVideoConsumerDefinition : ConsumerDefinition<ProcessVideoC
         endpointConfigurator.UseMessageRetry(retry =>
         {
             retry.Intervals(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2));
-            retry.Ignore<BaseExceptions>();
+            retry.Ignore<ApiException>();
             retry.Ignore<OperationCanceledException>();
         });
     }

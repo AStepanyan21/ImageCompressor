@@ -1,7 +1,6 @@
-﻿using Microsoft.AspNetCore.Http;
-using Newtonsoft.Json;
+﻿using ImageCompressor.Exceptions;
 
-namespace ImageCompressor.Exceptions;
+namespace ImageCompressor.Middleware;
 
 public class ExceptionMiddleware(RequestDelegate next)
 {
@@ -12,7 +11,7 @@ public class ExceptionMiddleware(RequestDelegate next)
             await next(httpContext);
         }
 
-        catch (BaseExceptions ex)
+        catch (ApiException ex)
         {
             await HandleExceptionAsync(httpContext, ex.Message, ex.StatusCode);
         }
@@ -21,9 +20,6 @@ public class ExceptionMiddleware(RequestDelegate next)
     private async Task HandleExceptionAsync(HttpContext context, string message, int statusCode)
     {
         context.Response.StatusCode = statusCode;
-        context.Response.ContentType = "application/json";
-        var errorResponse = new { message };
-        var json = JsonConvert.SerializeObject(errorResponse);
-        await context.Response.WriteAsync(json);
+        await context.Response.WriteAsJsonAsync(new { message });
     }
 }
