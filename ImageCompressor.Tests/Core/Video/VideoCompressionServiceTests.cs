@@ -158,7 +158,7 @@ public sealed class VideoCompressionServiceTests : IDisposable
     {
         var input = await CreateClipAsync("in.mp4", "16x16", audio: false, encoding:
             ["-vf", "setpts=N*100/TB", "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]);
-        var error = await Assert.ThrowsAsync<BaseExceptions>(() => CreateService().IdentifyAsync(input));
+        var error = await Assert.ThrowsAsync<ApiException>(() => CreateService().IdentifyAsync(input));
         Assert.Contains("too long", error.Message);
     }
 
@@ -166,7 +166,7 @@ public sealed class VideoCompressionServiceTests : IDisposable
     public async Task Identify_RejectsTooHighResolution()
     {
         var input = await CreateClipAsync("in.mp4", "5120x2880", seconds: 0.04, audio: false);
-        var error = await Assert.ThrowsAsync<BaseExceptions>(() => CreateService().IdentifyAsync(input));
+        var error = await Assert.ThrowsAsync<ApiException>(() => CreateService().IdentifyAsync(input));
         Assert.Contains("resolution", error.Message);
     }
 
@@ -181,7 +181,7 @@ public sealed class VideoCompressionServiceTests : IDisposable
 
         foreach (var path in new[] { truncated, audio })
         {
-            var error = await Assert.ThrowsAsync<BaseExceptions>(() => CreateService().IdentifyAsync(path));
+            var error = await Assert.ThrowsAsync<ApiException>(() => CreateService().IdentifyAsync(path));
             Assert.Equal((400, "File is not a supported video"), (error.StatusCode, error.Message));
         }
     }
@@ -195,7 +195,7 @@ public sealed class VideoCompressionServiceTests : IDisposable
         await File.WriteAllTextAsync(path, content);
         var service = CreateService(options => options.FfprobePath = "/no/such/program");
 
-        var error = await Assert.ThrowsAsync<BaseExceptions>(() => service.IdentifyAsync(path));
+        var error = await Assert.ThrowsAsync<ApiException>(() => service.IdentifyAsync(path));
         Assert.Equal((400, message), (error.StatusCode, error.Message));
     }
 
@@ -223,7 +223,7 @@ public sealed class VideoCompressionServiceTests : IDisposable
     {
         var input = await CreateClipAsync("in.mp4");
         var service = CreateService(options => options.Timeout = TimeSpan.FromMilliseconds(1));
-        var error = await Assert.ThrowsAsync<BaseExceptions>(
+        var error = await Assert.ThrowsAsync<ApiException>(
             () => service.CompressAsync(input, PathOf("out"), new VideoCompressionOptions()));
         Assert.Contains("too long", error.Message);
     }

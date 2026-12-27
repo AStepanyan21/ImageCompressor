@@ -1,4 +1,4 @@
-﻿using ImageCompressor.EntityFramework.DAO;
+﻿using ImageCompressor.EntityFramework.Data;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.Exceptions;
 using Microsoft.EntityFrameworkCore;
@@ -8,7 +8,7 @@ namespace ImageCompressor.EntityFramework.Repositories;
 public interface IProcessedImageRepository
 {
     /// <summary>
-    /// Creates a record in <see cref="ImageProcessingStatus.Pending"/> state and calls <paramref name="enqueue"/>
+    /// Creates a record in <see cref="ProcessingStatus.Pending"/> state and calls <paramref name="enqueue"/>
     /// with it (its id is already assigned) in the same transaction. Whatever <paramref name="enqueue"/> adds to the
     /// context, e.g. a command sent through the outbox, is committed together with the record or not at all.
     /// </summary>
@@ -28,7 +28,7 @@ public interface IProcessedImageRepository
         uint userId, ImageOperation? operation = null, CancellationToken ct = default);
 
     /// <summary>
-    /// Moves a pending (or interrupted processing) image to <see cref="ImageProcessingStatus.Processing"/>.
+    /// Moves a pending (or interrupted processing) image to <see cref="ProcessingStatus.Processing"/>.
     /// Returns <c>false</c> if it is already finished or deleted, so a redelivered message is not processed twice.
     /// </summary>
     Task<bool> TryStartProcessing(uint id, CancellationToken ct = default);
@@ -61,7 +61,7 @@ internal class ProcessedImageRepository(ApplicationContext context) : IProcessed
             OriginalSize = data.OriginalSize,
             Quality = data.Quality,
             TargetFormat = data.TargetFormat,
-            Status = ImageProcessingStatus.Pending,
+            Status = ProcessingStatus.Pending,
             CreatedAt = DateTime.UtcNow,
             UserId = data.UserId
         };
@@ -81,7 +81,7 @@ internal class ProcessedImageRepository(ApplicationContext context) : IProcessed
             .AsNoTracking()
             .FirstOrDefaultAsync(image => image.ProcessedImageId == id && image.UserId == userId, ct);
 
-        return image ?? throw new BaseExceptions("Image not found", 404);
+        return image ?? throw new ApiException("Image not found", 404);
     }
 
     public Task<ProcessedImage?> FindProcessedImage(uint id, CancellationToken ct = default)
@@ -105,18 +105,18 @@ internal class ProcessedImageRepository(ApplicationContext context) : IProcessed
     {
         var updated = await context.ProcessedImages
             .Where(image => image.ProcessedImageId == id
-                            && (image.Status == ImageProcessingStatus.Pending
-                                || image.Status == ImageProcessingStatus.Processing))
-            .ExecuteUpdateAsync(s => s.SetProperty(image => image.Status, ImageProcessingStatus.Processing), ct);
+                            && (image.Status == ProcessingStatus.Pending
+                                || image.Status == ProcessingStatus.Processing))
+            .ExecuteUpdateAsync(s => s.SetProperty(image => image.Status, ProcessingStatus.Processing), ct);
         return updated > 0;
     }
 
     public async Task<bool> MarkCompleted(uint id, CompletedImageData data, CancellationToken ct = default)
     {
         var updated = await context.ProcessedImages
-            .Where(image => image.ProcessedImageId == id && image.Status == ImageProcessingStatus.Processing)
+            .Where(image => image.ProcessedImageId == id && image.Status == ProcessingStatus.Processing)
             .ExecuteUpdateAsync(s => s
-                .SetProperty(image => image.Status, ImageProcessingStatus.Completed)
+                .SetProperty(image => image.Status, ProcessingStatus.Completed)
                 .SetProperty(image => image.ResultStorageKey, data.ResultStorageKey)
                 .SetProperty(image => image.ResultContentType, data.ResultContentType)
                 .SetProperty(image => image.ResultSize, data.ResultSize)
@@ -130,10 +130,10 @@ internal class ProcessedImageRepository(ApplicationContext context) : IProcessed
         var message = errorMessage.Length > MaxErrorMessageLength ? errorMessage[..MaxErrorMessageLength] : errorMessage;
         var updated = await context.ProcessedImages
             .Where(image => image.ProcessedImageId == id
-                            && (image.Status == ImageProcessingStatus.Pending
-                                || image.Status == ImageProcessingStatus.Processing))
+                            && (image.Status == ProcessingStatus.Pending
+                                || image.Status == ProcessingStatus.Processing))
             .ExecuteUpdateAsync(s => s
-                .SetProperty(image => image.Status, ImageProcessingStatus.Failed)
+                .SetProperty(image => image.Status, ProcessingStatus.Failed)
                 .SetProperty(image => image.ErrorMessage, message)
                 .SetProperty(image => image.ProcessedAt, DateTime.UtcNow), ct);
         return updated > 0;
@@ -143,7 +143,7 @@ internal class ProcessedImageRepository(ApplicationContext context) : IProcessed
     {
         var image = await context.ProcessedImages
             .FirstOrDefaultAsync(image => image.ProcessedImageId == id && image.UserId == userId, ct)
-            ?? throw new BaseExceptions("Image not found", 404);
+            ?? throw new ApiException("Image not found", 404);
 
         context.ProcessedImages.Remove(image);
         await context.SaveChangesAsync(ct);

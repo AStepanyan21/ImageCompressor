@@ -1,5 +1,4 @@
-using ImageCompressor.EntityFramework.DAO;
-using ImageCompressor.EntityFramework.Models;
+using ImageCompressor.EntityFramework.Data;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Messaging.Contracts;
 using ImageCompressor.Storage.Interfaces;
@@ -22,8 +21,7 @@ internal class FinishImageProcessingConsumer(
         var ct = context.CancellationToken;
         var message = context.Message;
 
-        var image = await repository.FindProcessedImage(message.ImageId, ct);
-        var completed = image is not null && await repository.MarkCompleted(message.ImageId, new CompletedImageData
+        var completed = await repository.MarkCompleted(message.ImageId, new CompletedImageData
         {
             ResultStorageKey = message.ResultStorageKey,
             ResultContentType = message.ResultContentType,
@@ -39,21 +37,14 @@ internal class FinishImageProcessingConsumer(
             return;
         }
 
-        await context.Publish(
-            new ImageStatusChanged(message.ImageId, image!.UserId, nameof(ImageProcessingStatus.Completed)), ct);
+        await context.Publish(new ImageStatusChanged(message.ImageId), ct);
     }
 
     public async Task Consume(ConsumeContext<ImageProcessingFailed> context)
     {
-        var ct = context.CancellationToken;
         var message = context.Message;
-
-        var image = await repository.FindProcessedImage(message.ImageId, ct);
-        if (image is not null && await repository.MarkFailed(message.ImageId, message.ErrorMessage, ct))
-        {
-            await context.Publish(
-                new ImageStatusChanged(message.ImageId, image.UserId, nameof(ImageProcessingStatus.Failed)), ct);
-        }
+        if (await repository.MarkFailed(message.ImageId, message.ErrorMessage, context.CancellationToken))
+            await context.Publish(new ImageStatusChanged(message.ImageId), context.CancellationToken);
     }
 }
 

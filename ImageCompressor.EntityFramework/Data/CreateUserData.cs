@@ -1,4 +1,4 @@
-namespace ImageCompressor.EntityFramework.DAO;
+namespace ImageCompressor.EntityFramework.Data;
 
 public class CreateUserData
 {

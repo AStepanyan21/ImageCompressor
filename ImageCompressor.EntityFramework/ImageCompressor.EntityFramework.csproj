@@ -17,12 +17,12 @@
         <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="9.0.4"/>
         <!-- Transactional outbox tables and registration (8.x: v9 needs a commercial license). -->
         <PackageReference Include="MassTransit.EntityFrameworkCore" Version="8.5.12"/>
+        <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="9.0.23"/>
         <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="9.0.23"/>
     </ItemGroup>
 
 <ItemGroup>
         <ProjectReference Include="..\ImageCompressor.Exceptions\ImageCompressor.Exceptions.csproj"/>
-        <ProjectReference Include="..\ImageCompressor.Models\ImageCompressor.Models.csproj"/>
     </ItemGroup>
 
     <ItemGroup>

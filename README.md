@@ -88,7 +88,7 @@ flowchart LR
     subgraph API["ASP.NET Core API"]
         Auth["AuthController<br/>/api/auth/*"]
         Img["ImageController<br/>/api/image/*"]
-        Hub["ImageHub<br/>/hubs/images"]
+        Hub["ProcessingHub<br/>/hubs/images"]
         StatusC["ImageStatusChangedConsumer"]
     end
 
@@ -444,12 +444,13 @@ ImageCompressor/
 │       ├── pages/                     # Login, Register, ImageToolPage (/compress, /convert)
 │       ├── realtime/                  # SignalR subscription hook
 │       └── services/api.ts            # Typed API client
-├── ImageCompressor/                   # ASP.NET Core host: controllers, SignalR hub, config, Docker
+├── ImageCompressor/                   # ASP.NET Core host: controllers, services, SignalR hub, config, Docker
 │   ├── Dockerfile                     # api, worker and migrator images
 │   ├── docker-compose.app.yml         # the whole app on top of docker-compose.yml
 │   ├── docker-compose.yml             # PostgreSQL, Redis, MinIO, RabbitMQ
 │   └── scripts/                       # dev.sh (one-command local run), minio-init.sh
-├── ImageCompressor.Authorization/     # JWT cookie auth, Redis sessions, password hashing
+├── ImageCompressor.Authorization/     # JWT cookie auth, user sessions, password hashing
+├── ImageCompressor.Caching/           # Redis connection and cache service
 ├── ImageCompressor.Core/              # Compression and conversion (Magick.NET), video compression (FFmpeg)
 ├── ImageCompressor.Messaging/         # MassTransit/RabbitMQ setup and message contracts
 ├── ImageCompressor.Processing/        # Compression consumers (hosted by the API or the worker)
@@ -457,7 +458,7 @@ ImageCompressor/
 ├── ImageCompressor.EntityFramework/   # DbContext, entities, repositories, migrations
 ├── ImageCompressor.Storage/           # S3 / MinIO storage
 ├── ImageCompressor.Models/            # Request / response DTOs
-├── ImageCompressor.Exceptions/        # Shared exception + middleware
+├── ImageCompressor.Exceptions/        # Shared exception (ApiException)
 ├── ImageCompressor.Tests/             # xUnit tests
 └── docs/screenshots/                  # Images used in this README
 ```

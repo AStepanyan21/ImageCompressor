@@ -45,7 +45,7 @@ public class AuthController(IAuthService authService, IOptions<AuthOptions> opti
     {
         // Name claim is added by UserSessionMiddleware only when the Redis session is still alive.
         var username = User.FindFirst(ClaimTypes.Name)?.Value
-                       ?? throw new BaseExceptions("Session expired", 401);
+                       ?? throw new ApiException("Session expired", 401);
 
         return Ok(new CurrentUserResponseData { Username = username });
     }

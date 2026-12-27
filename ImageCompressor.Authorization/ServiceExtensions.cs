@@ -5,15 +5,20 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
-using Newtonsoft.Json;
 
 namespace ImageCompressor.Authorization;
 
 public static class ServiceExtensions
 {
+    /// <summary>
+    /// Registers cookie-based JWT authentication (settings from the <see cref="AuthOptions.SectionName"/> section).
+    /// Sessions need a cache (<c>AddRedisCache</c>), users need the database (<c>AddDatabase</c>).
+    /// </summary>
     public static IServiceCollection AddAuthentication(this IServiceCollection services, IConfiguration configuration)
     {
-        var authOptions = configuration.GetSection("AuthOptions").Get<AuthOptions>();
+        var section = configuration.GetSection(AuthOptions.SectionName);
+        services.Configure<AuthOptions>(section);
+        var authOptions = section.Get<AuthOptions>();
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(options =>
             {
@@ -41,7 +46,6 @@ public static class ServiceExtensions
                     {
                         context.HandleResponse();
                         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                        context.Response.ContentType = "application/json";
 
                         var errorResponse = new
                         {
@@ -49,12 +53,11 @@ public static class ServiceExtensions
                             message = "Invalid or missing token."
                         };
 
-                        return context.Response.WriteAsync(JsonConvert.SerializeObject(errorResponse));
+                        return context.Response.WriteAsJsonAsync(errorResponse);
                     },
                     OnForbidden = context =>
                     {
                         context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                        context.Response.ContentType = "application/json";
 
                         var errorResponse = new
                         {
@@ -62,11 +65,11 @@ public static class ServiceExtensions
                             message = "You are not allowed to access this resource."
                         };
 
-                        return context.Response.WriteAsync(JsonConvert.SerializeObject(errorResponse));
+                        return context.Response.WriteAsJsonAsync(errorResponse);
                     }
                 };
             });
-        services.AddScoped<ICacheService, CacheService>();
+        services.AddScoped<IUserSessionService, UserSessionService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddSingleton<IPasswordHashService, PasswordHashService>();

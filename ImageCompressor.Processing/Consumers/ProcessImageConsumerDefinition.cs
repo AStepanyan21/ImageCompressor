@@ -26,7 +26,7 @@ internal class ProcessImageConsumerDefinition : ConsumerDefinition<ProcessImageC
         endpointConfigurator.UseMessageRetry(retry =>
         {
             retry.Intervals(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2));
-            retry.Ignore<BaseExceptions>();
+            retry.Ignore<ApiException>();
         });
     }
 }

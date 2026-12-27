@@ -9,7 +9,7 @@ public static class ClaimsPrincipalHelper
     {
         var userIdClaim = user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (!uint.TryParse(userIdClaim, out var userId) || userId == 0)
-            throw new BaseExceptions("User session is invalid", 401);
+            throw new ApiException("User session is invalid", 401);
 
         return userId;
     }

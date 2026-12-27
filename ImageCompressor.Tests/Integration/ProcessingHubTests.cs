@@ -9,7 +9,7 @@ namespace ImageCompressor.Tests.Integration;
 
 [Collection(IntegrationTestCollection.Name)]
 [Trait("Category", "Integration")]
-public class ImageHubTests(IntegrationTestFixture fixture)
+public class ProcessingHubTests(IntegrationTestFixture fixture)
 {
     private static readonly TimeSpan UpdateTimeout = TimeSpan.FromSeconds(60);
 
@@ -19,7 +19,7 @@ public class ImageHubTests(IntegrationTestFixture fixture)
         var user = await fixture.CreateUserAsync();
         await using var connection = CreateConnection(user.Cookie);
         var updates = Channel.CreateUnbounded<ProcessedImageResponseData>();
-        connection.On<ProcessedImageResponseData>(ImageHub.ImageUpdatedMethod, update => updates.Writer.TryWrite(update));
+        connection.On<ProcessedImageResponseData>(ProcessingHub.ImageUpdatedMethod, update => updates.Writer.TryWrite(update));
         await connection.StartAsync();
 
         var image = await user.Client.UploadAsync("compress");
@@ -51,12 +51,12 @@ public class ImageHubTests(IntegrationTestFixture fixture)
         await using var strangerConnection = CreateConnection(stranger.Cookie);
         var ownerCompleted = new TaskCompletionSource();
         var strangerUpdates = 0;
-        ownerConnection.On<ProcessedImageResponseData>(ImageHub.ImageUpdatedMethod, update =>
+        ownerConnection.On<ProcessedImageResponseData>(ProcessingHub.ImageUpdatedMethod, update =>
         {
             if (update.Status == "Completed")
                 ownerCompleted.TrySetResult();
         });
-        strangerConnection.On<ProcessedImageResponseData>(ImageHub.ImageUpdatedMethod,
+        strangerConnection.On<ProcessedImageResponseData>(ProcessingHub.ImageUpdatedMethod,
             _ => Interlocked.Increment(ref strangerUpdates));
         await ownerConnection.StartAsync();
         await strangerConnection.StartAsync();
@@ -81,7 +81,7 @@ public class ImageHubTests(IntegrationTestFixture fixture)
     {
         var server = fixture.Factory.Server;
         return new HubConnectionBuilder()
-            .WithUrl(new Uri(server.BaseAddress, ImageHub.Path.TrimStart('/')), options =>
+            .WithUrl(new Uri(server.BaseAddress, ProcessingHub.Path.TrimStart('/')), options =>
             {
                 // TestServer has no real sockets: long polling goes through its in-memory handler.
                 options.HttpMessageHandlerFactory = _ => server.CreateHandler();

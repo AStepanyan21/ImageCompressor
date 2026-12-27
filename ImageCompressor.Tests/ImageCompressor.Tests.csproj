@@ -32,11 +32,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ImageCompressor.Authorization\ImageCompressor.Authorization.csproj" />
+    <ProjectReference Include="..\ImageCompressor.Caching\ImageCompressor.Caching.csproj" />
     <ProjectReference Include="..\ImageCompressor.Core\ImageCompressor.Core.csproj" />
     <ProjectReference Include="..\ImageCompressor.Exceptions\ImageCompressor.Exceptions.csproj" />
     <ProjectReference Include="..\ImageCompressor.EntityFramework\ImageCompressor.EntityFramework.csproj" />
     <ProjectReference Include="..\ImageCompressor.Models\ImageCompressor.Models.csproj" />
     <ProjectReference Include="..\ImageCompressor.Processing\ImageCompressor.Processing.csproj" />
+    <ProjectReference Include="..\ImageCompressor.Storage\ImageCompressor.Storage.csproj" />
     <ProjectReference Include="..\ImageCompressor\ImageCompressor.csproj" />
   </ItemGroup>
 

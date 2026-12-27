@@ -20,7 +20,7 @@ public static class OutboxExtensions
     /// </para>
     /// Use inside <c>AddMessaging</c>.
     /// </summary>
-    public static IBusRegistrationConfigurator AddImageOutbox(this IBusRegistrationConfigurator x)
+    public static IBusRegistrationConfigurator AddTransactionalOutbox(this IBusRegistrationConfigurator x)
     {
         x.AddEntityFrameworkOutbox<ApplicationContext>(outbox =>
         {

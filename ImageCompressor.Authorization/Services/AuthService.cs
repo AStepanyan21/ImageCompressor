@@ -1,11 +1,10 @@
 using System.Security.Claims;
 using ImageCompressor.Authorization.Data;
-using ImageCompressor.EntityFramework.DAO;
+using ImageCompressor.EntityFramework.Data;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Exceptions;
 using ImageCompressor.Models.Request;
-using ImageCompressor.Models.Response;
 using Microsoft.Extensions.Logging;
 
 namespace ImageCompressor.Authorization.Services;
@@ -13,12 +12,12 @@ namespace ImageCompressor.Authorization.Services;
 public interface IAuthService
 {
     Task Logout(string? sessionId, CancellationToken ct = default);
-    Task<UserLoginResponseData> Login(UserLoginRequestData requestData, CancellationToken ct = default);
-    Task<UserLoginResponseData> Register(UserRegisterRequestData requestData, CancellationToken ct = default);
+    Task<AuthResult> Login(UserLoginRequestData requestData, CancellationToken ct = default);
+    Task<AuthResult> Register(UserRegisterRequestData requestData, CancellationToken ct = default);
 }
 
 internal class AuthService(
-    ICacheService cacheService,
+    IUserSessionService sessionService,
     IUserRepository userRepository,
     IJwtTokenService jwtTokenService,
     IPasswordHashService passwordHashService,
@@ -31,11 +30,11 @@ internal class AuthService(
     {
         if (sessionId is not null)
         {
-            await cacheService.RemoveUserSessionAsync(sessionId, ct);
+            await sessionService.RemoveAsync(sessionId, ct);
         }
     }
 
-    public async Task<UserLoginResponseData> Login(UserLoginRequestData requestData, CancellationToken ct = default)
+    public async Task<AuthResult> Login(UserLoginRequestData requestData, CancellationToken ct = default)
     {
         var username = requestData.Username.Trim();
 
@@ -44,7 +43,7 @@ internal class AuthService(
         {
             user = await userRepository.GetUserByUsername(username, ct);
         }
-        catch (BaseExceptions ex) when (ex.StatusCode == 404)
+        catch (ApiException ex) when (ex.StatusCode == 404)
         {
             // Same answer (and similar timing) for unknown user and wrong password, so usernames cannot be enumerated.
             passwordHashService.Verify(DummyHash.Value, requestData.Password);
@@ -60,25 +59,25 @@ internal class AuthService(
 
         var claims = await GetUserClaimsIdentity(user, ct);
         var jwt = jwtTokenService.CreateJwt(claims.Claims);
-        return new UserLoginResponseData()
+        return new AuthResult()
         {
             Token = jwt,
             Username = user.Username
         };
     }
 
-    public async Task<UserLoginResponseData> Register(UserRegisterRequestData requestData,
+    public async Task<AuthResult> Register(UserRegisterRequestData requestData,
         CancellationToken ct = default)
     {
         var username = requestData.Username.Trim();
         if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(requestData.Password))
         {
-            throw new BaseExceptions("Username and password are required");
+            throw new ApiException("Username and password are required");
         }
 
         if (requestData.Password != requestData.ConfirmPassword)
         {
-            throw new BaseExceptions("Passwords do not match");
+            throw new ApiException("Passwords do not match");
         }
 
         var user = await userRepository.CreateUser(new CreateUserData()
@@ -88,18 +87,18 @@ internal class AuthService(
         }, ct);
         var claims = await GetUserClaimsIdentity(user, ct);
         var jwt = jwtTokenService.CreateJwt(claims.Claims);
-        return new UserLoginResponseData()
+        return new AuthResult()
         {
             Token = jwt,
             Username = user.Username
         };
     }
 
-    private static BaseExceptions InvalidCredentials() => new("Invalid username or password", 401);
+    private static ApiException InvalidCredentials() => new("Invalid username or password", 401);
 
-    private async Task SetUserDataInCache(User user, string sessionId, CancellationToken ct = default)
+    private async Task CreateSession(User user, string sessionId, CancellationToken ct = default)
     {
-        await cacheService.SetUserSessionAsync(sessionId, new UserSessionData
+        await sessionService.SetAsync(sessionId, new UserSessionData
         {
             UserId = user.UserId,
             Username = user.Username
@@ -109,7 +108,7 @@ internal class AuthService(
     private async Task<ClaimsIdentity> GetUserClaimsIdentity(User user, CancellationToken ct = default)
     {
         string sessionId = Guid.NewGuid().ToString();
-        await SetUserDataInCache(user, sessionId, ct);
+        await CreateSession(user, sessionId, ct);
         var claims = new List<Claim>
         {
             new Claim("SessionId", sessionId),

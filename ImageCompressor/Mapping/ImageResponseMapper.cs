@@ -8,7 +8,7 @@ public static class ImageResponseMapper
     public static ProcessedImageResponseData ToResponse(this ProcessedImage image)
     {
         var baseUrl = $"/api/image/{image.ProcessedImageId}";
-        var isReady = image.Status == ImageProcessingStatus.Completed && image.ResultStorageKey is not null;
+        var isReady = image.Status == ProcessingStatus.Completed && image.ResultStorageKey is not null;
         var hasOriginal = image.OriginalStorageKey is not null;
 
         return new ProcessedImageResponseData
@@ -17,7 +17,7 @@ public static class ImageResponseMapper
             Operation = image.Operation.ToString(),
             OriginalFileName = image.OriginalFileName,
             Status = image.Status.ToString(),
-            ErrorMessage = image.Status == ImageProcessingStatus.Failed ? image.ErrorMessage : null,
+            ErrorMessage = image.Status == ProcessingStatus.Failed ? image.ErrorMessage : null,
             ResultContentType = image.ResultContentType,
             OriginalContentType = image.OriginalContentType,
             OriginalSize = image.OriginalSize,

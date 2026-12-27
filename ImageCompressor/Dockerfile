@@ -33,6 +33,7 @@ COPY global.json ./
 # Project files first: the restore layer is reused until a project file changes.
 COPY ImageCompressor/ImageCompressor.csproj ImageCompressor/
 COPY ImageCompressor.Authorization/ImageCompressor.Authorization.csproj ImageCompressor.Authorization/
+COPY ImageCompressor.Caching/ImageCompressor.Caching.csproj ImageCompressor.Caching/
 COPY ImageCompressor.Core/ImageCompressor.Core.csproj ImageCompressor.Core/
 COPY ImageCompressor.EntityFramework/ImageCompressor.EntityFramework.csproj ImageCompressor.EntityFramework/
 COPY ImageCompressor.Exceptions/ImageCompressor.Exceptions.csproj ImageCompressor.Exceptions/

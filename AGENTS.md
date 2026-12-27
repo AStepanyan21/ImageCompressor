@@ -8,16 +8,17 @@ ImageCompressor is an ASP.NET Core Web API solution for user authentication, two
 
 The solution is split into several projects:
 
-- `ImageCompressor/` - main ASP.NET Core API host, controllers, SignalR hub (`Hubs/`), status-event consumer (`Consumers/`), configuration, Docker files.
-- `ImageCompressor.Authorization/` - JWT cookie authentication, Redis-backed user sessions, auth services.
+- `ImageCompressor/` - main ASP.NET Core API host: controllers (HTTP only), upload/history/file logic (`Services/ImageService`, `VideoService`), exception middleware (`Middleware/`), startup parts (`Extensions/`), SignalR hub (`Hubs/ProcessingHub`), status-event consumers (`Consumers/`), configuration, Docker files.
+- `ImageCompressor.Authorization/` - JWT cookie authentication, user sessions (`UserSessionService`, on top of `ICacheService`), auth services.
+- `ImageCompressor.Caching/` - Redis connection (`AddRedisCache`) and the generic `ICacheService`. Does not know what is stored; the code that owns the data owns its keys.
 - `ImageCompressor.Core/` - image compression/conversion service on Magick.NET (Apache 2.0) for every format; video compression with FFmpeg (`Video/`).
 - `ImageCompressor.Messaging/` - MassTransit over RabbitMQ (`AddMessaging`), message contracts (`ProcessImage`, `ImageStatusChanged`), queue names.
 - `ImageCompressor.Processing/` - image processing pipeline consumers (`StartImageProcessingConsumer`, `ProcessImageConsumer`, `FinishImageProcessingConsumer`, `ProcessImageFaultConsumer`), hosted by the API or the worker.
 - `ImageCompressor.Worker/` - thin standalone host for the image processing consumers.
-- `ImageCompressor.Storage/` - S3-compatible storage integration, intended for MinIO/AWS S3.
+- `ImageCompressor.Storage/` - S3-compatible storage integration, intended for MinIO/AWS S3; object keys (`StorageKeys`).
 - `ImageCompressor.EntityFramework/` - EF Core PostgreSQL context, entities, repositories, migrations.
 - `ImageCompressor.Models/` - request/response DTOs.
-- `ImageCompressor.Exceptions/` - shared exception type and exception middleware.
+- `ImageCompressor.Exceptions/` - shared exception type (`ApiException`). Used by every layer, so it must not depend on ASP.NET Core.
 - `ImageCompressor.Tests/` - xUnit unit tests and integration tests (`Integration/`, real API + Testcontainers).
 - `ClientApp/` - React + Vite SPA (login, registration, `/compress`, `/convert` and `/video` pages, each with its own history). Built into `ImageCompressor/wwwroot`.
 
@@ -116,7 +117,7 @@ Important sections:
 
 `ImageCompressor.Worker/appsettings*.json` repeats `ConnectionStrings`, `AwsOptions`, `RabbitMq`, `Worker` and `Ffmpeg`. When the standalone worker runs, set `Worker:Enabled=false` for the API (both may run together; they compete for jobs).
 
-Do not commit real production secrets. If adding new configuration, prefer typed options classes and bind them in `Program.cs`.
+Do not commit real production secrets. If adding new configuration, prefer typed options classes with a `SectionName`; the `AddXxx(configuration)` method of the project that owns them binds them, not `Program.cs`.
 
 ## Architecture Notes
 
@@ -127,7 +128,7 @@ Authentication uses JWT bearer auth, but tokens are read from a cookie named by 
 Flow:
 
 1. `AuthService` validates or creates a user.
-2. A random `SessionId` is stored in Redis via `CacheService`.
+2. A random `SessionId` is stored in Redis via `UserSessionService`.
 3. `JwtTokenService` creates a JWT containing the `SessionId` claim.
 4. Controllers write the JWT to a cookie.
 5. `UserSessionMiddleware` reads the Redis session and adds user claims to the current identity.
@@ -157,7 +158,7 @@ Current behavior:
 - EXIF orientation is applied to pixels, then EXIF/IPTC/XMP are stripped (ICC profile is kept).
 - When the format is kept, the result is never larger than the original (original bytes are returned). Conversions always produce the target format.
 - Compression passes no target format. Conversion passes the target and its quality (`CompressionQuality.ConversionDefault` = 90 for lossy formats, `OutputFormats.IsLossy`); lossless targets are stored with `Quality = null` and encoded at quality 100, which means no palette reduction and lossless WebP.
-- Limits (`ImageLimits`): 4 GiB file size, 100 megapixels. Invalid/unsupported/empty/too-large images throw `BaseExceptions` with 400.
+- Limits (`ImageLimits`): 4 GiB file size, 100 megapixels. Invalid/unsupported/empty/too-large images throw `ApiException` with 400.
 
 ### Video Compression
 
@@ -167,7 +168,7 @@ Current behavior:
 - Output: MP4, H.264 (libx264) + AAC stereo, 8-bit 4:2:0, `+faststart`. Presets `HighQuality`/`Balanced`/`SmallFile` = CRF 20/24/28; optional 1080p/720p limit of the shorter side, never upscaled.
 - Metadata (location, etc.) is stripped and the rotation is applied to pixels. If the resolution is kept and the result is not smaller, the original bytes in the original container are returned (with their metadata).
 - Limits (`VideoLimits`): 4 GiB, 60 minutes, 4K. The duration is also checked while encoding, because the header may lack it.
-- `BaseExceptions` = bad input or timeout, do not retry; other exceptions = problems of the machine (no FFmpeg, no disk space, killed), may be retried. Cancellation kills FFmpeg.
+- `ApiException` = bad input or timeout, do not retry; other exceptions = problems of the machine (no FFmpeg, no disk space, killed), may be retried. Cancellation kills FFmpeg.
 - Pipeline: the same three steps as images with their own queues (`process-video`, `run-video-processing`, `finish-video-processing`) and consumers, so videos never hold up images. The API checks only the signature and never runs FFmpeg for uploads; limits are checked in `ProcessVideoConsumer`.
 - `ProcessVideoConsumer` saves the progress every `Worker:VideoProgressInterval` (`IProcessedVideoRepository.UpdateProgress`) and publishes `VideoStatusChanged`. When the update finds no row in `Processing` (deleted), it stops FFmpeg. On shutdown it stops FFmpeg and leaves the message unacknowledged, so RabbitMQ delivers it again.
 - A message stays unacknowledged for the whole processing, so RabbitMQ `consumer_timeout` must exceed `Ffmpeg:Timeout` (12 h in `docker-compose.yml`, default 30 min).
@@ -176,22 +177,22 @@ Current behavior:
 
 ### Background Processing
 
-Flow: `ImageController.Compress`/`Convert` → `IdentifyAsync` (convert: reject the same format) → original streamed to S3 → `IProcessedImageRepository.CreateProcessedImage(data, enqueue)`: in one transaction the `Pending` record is inserted and `ProcessImage` is **sent** to queue `process-image` through the bus outbox (an `OutboxMessage` row) → 202. The outbox delivery service sends it to RabbitMQ after the commit. Sending, not publishing, so the queue exists even before any worker started.
+Flow: `ImageController.Compress`/`Convert` → `ImageService` → `IdentifyAsync` (convert: reject the same format) → original streamed to S3 → `IProcessedImageRepository.CreateProcessedImage(data, enqueue)`: in one transaction the `Pending` record is inserted and `ProcessImage` is **sent** to queue `process-image` through the bus outbox (an `OutboxMessage` row) → 202. The outbox delivery service sends it to RabbitMQ after the commit. Sending, not publishing, so the queue exists even before any worker started.
 
 Pipeline (`QueueNames`), three steps so that no database transaction stays open during the heavy work:
 
-1. `process-image` → `StartImageProcessingConsumer` (consumer outbox): `TryStartProcessing` (Pending/Processing → Processing; false for finished/deleted) → publishes `ImageStatusChanged(Processing)` → sends `RunImageProcessing` to `run-image-processing`.
-2. `run-image-processing` → `ProcessImageConsumer` (no outbox, no status writes, `Worker:ConcurrentMessageLimit`): skips images that are not `Processing` (deleted/finished) → downloads the original to a temp file → compresses/converts to another temp file → uploads `compressed/{userId}/{guid}{ext}` or `converted/{userId}/{guid}{ext}` → sends `ImageProcessed` to `finish-image-processing`. `BaseExceptions` (bad input) and a missing original send `ImageProcessingFailed` instead, no retry. Other exceptions are retried (5 s, 30 s, 2 min); if the report cannot be sent, the uploaded result is deleted before the retry.
+1. `process-image` → `StartImageProcessingConsumer` (consumer outbox): `TryStartProcessing` (Pending/Processing → Processing; false for finished/deleted) → publishes `ImageStatusChanged` (carries only the id; the API reads the current state from the database) → sends `RunImageProcessing` to `run-image-processing`.
+2. `run-image-processing` → `ProcessImageConsumer` (no outbox, no status writes, `Worker:ConcurrentMessageLimit`): skips images that are not `Processing` (deleted/finished) → downloads the original to a temp file → compresses/converts to another temp file → uploads `compressed/{userId}/{guid}{ext}` or `converted/{userId}/{guid}{ext}` → sends `ImageProcessed` to `finish-image-processing`. `ApiException` (bad input) and a missing original send `ImageProcessingFailed` instead, no retry. Other exceptions are retried (5 s, 30 s, 2 min); if the report cannot be sent, the uploaded result is deleted before the retry.
 3. `finish-image-processing` → `FinishImageProcessingConsumer` (consumer outbox): `MarkCompleted` → publishes `Completed`, or `MarkFailed` → publishes `Failed`. If `MarkCompleted` returns false (deleted meanwhile, or a duplicate result of a redelivered step 2) the result in the message is deleted from S3.
 
 `ProcessImageFaultConsumer` (consumer outbox) handles `Fault<>` of every step after its retries: `MarkFailed` + `Failed`.
 
-Transactional outbox (`MassTransit.EntityFrameworkCore` 8.x, tables `OutboxMessage`, `OutboxState`, `InboxState`, registered by `AddImageOutbox` in both hosts):
+Transactional outbox (`MassTransit.EntityFrameworkCore` 8.x, tables `OutboxMessage`, `OutboxState`, `InboxState`, registered by `AddTransactionalOutbox` in both hosts):
 
 - Bus outbox (API): outside consumers, the scoped `ISendEndpointProvider`/`IPublishEndpoint` write to the scope's `ApplicationContext`; call `SaveChanges` (in the same transaction as the data) for the message to exist.
 - Consumer outbox (status steps, `OutboxConsumerDefinition`): `UseEntityFrameworkOutbox` wraps the consumer in a transaction of its scoped `ApplicationContext`; repository `ExecuteUpdate` calls run in it, and `Publish`/`Send` are delivered only after the commit. The inbox skips duplicates. Keep these consumers short. Inside a consumer every new DI scope still resolves to the consume context, so the bus outbox cannot be used there: a status change belongs in an outbox step, never in `ProcessImageConsumer`.
 
-The API consumes `ImageStatusChanged` on a temporary per-instance queue (`ImageStatusChangedConsumer`) and sends the full DTO to `Clients.User(userId)` on `ImageHub`. User id = `ClaimTypes.NameIdentifier` added by `UserSessionMiddleware`. The SPA fallback route excludes `/hubs`.
+The API consumes `ImageStatusChanged` on a temporary per-instance queue (`ImageStatusChangedConsumer`) and sends the full DTO to `Clients.User(userId)` on `ProcessingHub`. User id = `ClaimTypes.NameIdentifier` added by `UserSessionMiddleware`. The SPA fallback route excludes `/hubs`.
 
 
 ### Storage
@@ -201,7 +202,7 @@ The API consumes `ImageStatusChanged` on a temporary per-instance queue (`ImageS
 Current behavior:
 
 - `UploadAsync` takes a `Stream` and uses `TransferUtility` (multipart for large files); `DeleteAsync` ignores missing objects.
-- Both the original (`originals/{userId}/{guid}{ext}`) and the result (`compressed/...` or `converted/{userId}/{guid}{ext}`) are stored. Keys are generated on the server. Never use `IFormFile.FileName` as a key.
+- Both the original (`originals/{userId}/{guid}{ext}`) and the result (`compressed/...` or `converted/{userId}/{guid}{ext}`) are stored. Keys are generated on the server, only by `StorageKeys`. Never use `IFormFile.FileName` as a key.
 - Images uploaded before originals were kept have `OriginalStorageKey = null`; they stay in history without an original.
 - The original file name is stored in the database only for display and download naming.
 - Videos: `videos/originals/{userId}/{guid}{ext}` and `videos/compressed/...`. `OpenSeekableAsync` returns a seekable stream that requests the object from the current position (`S3SeekableStream`), used for HTTP ranges.
@@ -237,12 +238,12 @@ Check `git status` before starting. Treat uncommitted changes you did not make a
 
 ## Coding Guidelines
 
-- Follow the existing project split. Keep API host concerns in `ImageCompressor/`, auth in `ImageCompressor.Authorization/`, storage in `ImageCompressor.Storage/`, EF concerns in `ImageCompressor.EntityFramework/`, and compression logic in `ImageCompressor.Core/`.
+- Follow the existing project split. Keep API host concerns in `ImageCompressor/`, auth in `ImageCompressor.Authorization/`, storage in `ImageCompressor.Storage/`, Redis in `ImageCompressor.Caching/`, EF concerns in `ImageCompressor.EntityFramework/`, and compression logic in `ImageCompressor.Core/`.
 - Prefer dependency injection through service extension methods, matching the current pattern.
 - Keep public interfaces small and place implementations as `internal` where possible.
 - Use cancellation tokens for database, cache, and external I/O paths.
 - Prefer typed request/response DTOs over anonymous response shapes when an endpoint grows beyond trivial use.
-- Use `BaseExceptions` for expected API errors if you want the existing exception middleware to format the response.
+- Use `ApiException` for expected API errors if you want the existing exception middleware to format the response.
 - Do not add broad refactors while fixing a focused bug.
 
 ## Testing And Verification

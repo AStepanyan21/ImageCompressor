@@ -27,12 +27,12 @@ public class ProcessedVideo
     /// <summary>Limit of the shorter side in pixels (720, 1080); <c>null</c> keeps the resolution.</summary>
     public int? MaxResolution { get; set; }
 
-    public ImageProcessingStatus Status { get; set; }
+    public ProcessingStatus Status { get; set; }
 
     /// <summary>Percent; <c>null</c> while the video still waits for its turn.</summary>
     public int? Progress { get; set; }
 
-    /// <summary>User-facing reason when <see cref="Status"/> is <see cref="ImageProcessingStatus.Failed"/>.</summary>
+    /// <summary>User-facing reason when <see cref="Status"/> is <see cref="ProcessingStatus.Failed"/>.</summary>
     public string? ErrorMessage { get; set; }
 
     // Known only after processing.

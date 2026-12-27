@@ -201,7 +201,7 @@ public class ImageEndpointsTests(IntegrationTestFixture fixture)
                 Operation = ImageOperation.Compress,
                 OriginalFileName = "pending.png",
                 OriginalContentType = "image/png",
-                Status = ImageProcessingStatus.Pending,
+                Status = ProcessingStatus.Pending,
                 CreatedAt = DateTime.UtcNow,
                 UserId = userId
             };

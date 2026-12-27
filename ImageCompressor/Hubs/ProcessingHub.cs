@@ -8,7 +8,7 @@ namespace ImageCompressor.Hubs;
 /// <c>Clients.User(userId)</c>; the user id comes from the NameIdentifier claim set by UserSessionMiddleware.
 /// </summary>
 [Authorize]
-public class ImageHub : Hub
+public class ProcessingHub : Hub
 {
     public const string Path = "/hubs/images";
 

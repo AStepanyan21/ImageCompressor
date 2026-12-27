@@ -129,7 +129,7 @@ public class VideoEndpointsTests(IntegrationTestFixture fixture)
         var user = await fixture.CreateUserAsync();
         var server = fixture.Factory.Server;
         await using var connection = new HubConnectionBuilder()
-            .WithUrl(new Uri(server.BaseAddress, ImageHub.Path.TrimStart('/')), options =>
+            .WithUrl(new Uri(server.BaseAddress, ProcessingHub.Path.TrimStart('/')), options =>
             {
                 options.HttpMessageHandlerFactory = _ => server.CreateHandler();
                 options.Transports = HttpTransportType.LongPolling;
@@ -137,7 +137,7 @@ public class VideoEndpointsTests(IntegrationTestFixture fixture)
             })
             .Build();
         var completed = new TaskCompletionSource<ProcessedVideoResponseData>();
-        connection.On<ProcessedVideoResponseData>(ImageHub.VideoUpdatedMethod, video =>
+        connection.On<ProcessedVideoResponseData>(ProcessingHub.VideoUpdatedMethod, video =>
         {
             if (video.Status == "Completed")
                 completed.TrySetResult(video);

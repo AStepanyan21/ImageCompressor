@@ -1,4 +1,4 @@
-using ImageCompressor.EntityFramework.DAO;
+using ImageCompressor.EntityFramework.Data;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.Exceptions;
 using Microsoft.EntityFrameworkCore;
@@ -62,7 +62,7 @@ internal class ProcessedVideoRepository(ApplicationContext context) : IProcessed
             OriginalSize = data.OriginalSize,
             Preset = data.Preset,
             MaxResolution = data.MaxResolution,
-            Status = ImageProcessingStatus.Pending,
+            Status = ProcessingStatus.Pending,
             CreatedAt = DateTime.UtcNow,
             UserId = data.UserId
         };
@@ -96,7 +96,7 @@ internal class ProcessedVideoRepository(ApplicationContext context) : IProcessed
 
     public async Task<bool> TryStartProcessing(uint id, CancellationToken ct = default) =>
         await Unfinished(id)
-            .ExecuteUpdateAsync(s => s.SetProperty(video => video.Status, ImageProcessingStatus.Processing), ct) > 0;
+            .ExecuteUpdateAsync(s => s.SetProperty(video => video.Status, ProcessingStatus.Processing), ct) > 0;
 
     public async Task<bool> UpdateProgress(uint id, int percent, CancellationToken ct = default) =>
         await InProcessing(id)
@@ -105,7 +105,7 @@ internal class ProcessedVideoRepository(ApplicationContext context) : IProcessed
     public async Task<bool> MarkCompleted(uint id, CompletedVideoData data, CancellationToken ct = default) =>
         await InProcessing(id)
             .ExecuteUpdateAsync(s => s
-                .SetProperty(video => video.Status, ImageProcessingStatus.Completed)
+                .SetProperty(video => video.Status, ProcessingStatus.Completed)
                 .SetProperty(video => video.Progress, 100)
                 .SetProperty(video => video.ResultStorageKey, data.ResultStorageKey)
                 .SetProperty(video => video.ResultContentType, data.ResultContentType)
@@ -122,7 +122,7 @@ internal class ProcessedVideoRepository(ApplicationContext context) : IProcessed
         var message = errorMessage.Length > MaxErrorMessageLength ? errorMessage[..MaxErrorMessageLength] : errorMessage;
         return await Unfinished(id)
             .ExecuteUpdateAsync(s => s
-                .SetProperty(video => video.Status, ImageProcessingStatus.Failed)
+                .SetProperty(video => video.Status, ProcessingStatus.Failed)
                 .SetProperty(video => video.ErrorMessage, message)
                 .SetProperty(video => video.ProcessedAt, DateTime.UtcNow), ct) > 0;
     }
@@ -139,11 +139,11 @@ internal class ProcessedVideoRepository(ApplicationContext context) : IProcessed
 
     private IQueryable<ProcessedVideo> Unfinished(uint id) => context.ProcessedVideos
         .Where(video => video.ProcessedVideoId == id
-                        && (video.Status == ImageProcessingStatus.Pending
-                            || video.Status == ImageProcessingStatus.Processing));
+                        && (video.Status == ProcessingStatus.Pending
+                            || video.Status == ProcessingStatus.Processing));
 
     private IQueryable<ProcessedVideo> InProcessing(uint id) => context.ProcessedVideos
-        .Where(video => video.ProcessedVideoId == id && video.Status == ImageProcessingStatus.Processing);
+        .Where(video => video.ProcessedVideoId == id && video.Status == ProcessingStatus.Processing);
 
-    private static BaseExceptions NotFound() => new("Video not found", 404);
+    private static ApiException NotFound() => new("Video not found", 404);
 }

@@ -1,21 +1,21 @@
 ﻿namespace ImageCompressor.Exceptions;
 
-public class BaseExceptions : Exception
+public class ApiException : Exception
 {
     public override string Message { get; } = "Bad request";
     public int StatusCode { init; get; } = 400;
 
-    public BaseExceptions()
+    public ApiException()
     {
     }
 
-    public BaseExceptions(string message, int statusCode)
+    public ApiException(string message, int statusCode)
     {
         Message = message;
         StatusCode = statusCode;
     }
 
-    public BaseExceptions(string message)
+    public ApiException(string message)
     {
         Message = message;
     }

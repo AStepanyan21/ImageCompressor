@@ -8,7 +8,7 @@ public static class VideoResponseMapper
     public static ProcessedVideoResponseData ToResponse(this ProcessedVideo video)
     {
         var baseUrl = $"/api/video/{video.ProcessedVideoId}";
-        var isReady = video.Status == ImageProcessingStatus.Completed && video.ResultStorageKey is not null;
+        var isReady = video.Status == ProcessingStatus.Completed && video.ResultStorageKey is not null;
 
         return new ProcessedVideoResponseData
         {
@@ -16,7 +16,7 @@ public static class VideoResponseMapper
             OriginalFileName = video.OriginalFileName,
             Status = video.Status.ToString(),
             Progress = video.Progress,
-            ErrorMessage = video.Status == ImageProcessingStatus.Failed ? video.ErrorMessage : null,
+            ErrorMessage = video.Status == ProcessingStatus.Failed ? video.ErrorMessage : null,
             OriginalContentType = video.OriginalContentType,
             ResultContentType = video.ResultContentType,
             OriginalSize = video.OriginalSize,

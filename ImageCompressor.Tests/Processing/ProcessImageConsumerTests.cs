@@ -1,4 +1,4 @@
-using ImageCompressor.Core.Services;
+using ImageCompressor.Core.Images;
 using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Messaging.Contracts;
@@ -52,7 +52,7 @@ public class ProcessImageConsumerTests
         string? targetFormat = null,
         int? quality = 50,
         string? originalKey = OriginalKey,
-        ImageProcessingStatus status = ImageProcessingStatus.Processing)
+        ProcessingStatus status = ProcessingStatus.Processing)
     {
         _repository.Setup(r => r.FindProcessedImage(ImageId, It.IsAny<CancellationToken>())).ReturnsAsync(new ProcessedImage
         {
@@ -172,9 +172,9 @@ public class ProcessImageConsumerTests
     }
 
     [Theory]
-    [InlineData(ImageProcessingStatus.Completed)]
-    [InlineData(ImageProcessingStatus.Failed)]
-    public async Task Consume_AlreadyFinished_SkipsRedeliveredMessage(ImageProcessingStatus status)
+    [InlineData(ProcessingStatus.Completed)]
+    [InlineData(ProcessingStatus.Failed)]
+    public async Task Consume_AlreadyFinished_SkipsRedeliveredMessage(ProcessingStatus status)
     {
         SetupImage(status: status);
 

@@ -1,4 +1,3 @@
-using ImageCompressor.EntityFramework.Models;
 using ImageCompressor.EntityFramework.Repositories;
 using ImageCompressor.Messaging.Contracts;
 using MassTransit;
@@ -19,21 +18,13 @@ internal class StartImageProcessingConsumer(
         var ct = context.CancellationToken;
         var imageId = context.Message.ImageId;
 
-        var image = await repository.FindProcessedImage(imageId, ct);
-        if (image is null)
-        {
-            logger.LogInformation("Image {ImageId} was deleted before processing", imageId);
-            return;
-        }
-
         if (!await repository.TryStartProcessing(imageId, ct))
         {
-            logger.LogInformation("Image {ImageId} is already {Status}, skipping", imageId, image.Status);
+            logger.LogInformation("Image {ImageId} is already finished or deleted, skipping", imageId);
             return;
         }
 
-        await context.Publish(
-            new ImageStatusChanged(imageId, image.UserId, nameof(ImageProcessingStatus.Processing)), ct);
+        await context.Publish(new ImageStatusChanged(imageId), ct);
         var endpoint = await context.GetSendEndpoint(QueueNames.RunImageProcessingAddress);
         await endpoint.Send(new RunImageProcessing(imageId), ct);
     }

@@ -1,6 +1,6 @@
 using ImageMagick;
 
-namespace ImageCompressor.Core.Services;
+namespace ImageCompressor.Core.Images;
 
 /// <param name="MagickFormat">Coder ImageMagick must use for this file.</param>
 /// <param name="ContentType">MIME type, e.g. "image/png".</param>

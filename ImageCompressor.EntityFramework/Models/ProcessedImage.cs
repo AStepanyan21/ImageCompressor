@@ -30,9 +30,9 @@ public class ProcessedImage
     /// <summary>Output format of a conversion (e.g. "webp"); <c>null</c> for compression (source format is kept).</summary>
     public string? TargetFormat { get; set; }
 
-    public ImageProcessingStatus Status { get; set; }
+    public ProcessingStatus Status { get; set; }
 
-    /// <summary>User-facing reason when <see cref="Status"/> is <see cref="ImageProcessingStatus.Failed"/>.</summary>
+    /// <summary>User-facing reason when <see cref="Status"/> is <see cref="ProcessingStatus.Failed"/>.</summary>
     public string? ErrorMessage { get; set; }
 
     public DateTime CreatedAt { get; set; }
@@ -46,12 +46,4 @@ public enum ImageOperation
 {
     Compress,
     Convert
-}
-
-public enum ImageProcessingStatus
-{
-    Pending,
-    Processing,
-    Completed,
-    Failed
 }
